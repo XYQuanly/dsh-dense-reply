@@ -1,0 +1,642 @@
+window.__ModuleLoader__.load({
+  id: '@local/dsh-dense-reply',
+  factory(require) {
+    const React = require('react')
+    const h = React.createElement
+    const { useState, useMemo, useEffect, useRef, useSyncExternalStore } = React
+
+    const DICTS = {
+      zh: {
+        'tag.summary': '要点速览', 'tag.kv': '要点', 'tag.compare': '方案对比', 'tag.metrics': '核心指标',
+        'tag.steps': '执行步骤', 'tag.flow': '流程', 'tag.proscons': '利弊分析',
+        'details': '详细依据与推导', 'best': '推荐', 'pro': '优势 / 收益', 'con': '代价 / 风险',
+        'streaming': '正在生成信息卡片…', 'parseFail': '卡片数据格式异常 · 点击查看原文',
+        'copy': '复制', 'copied': '已复制', 'copyFail': '复制失败',
+        'dock.title': '回复密度', 'level.compact': '极简', 'level.balanced': '均衡', 'level.visual': '图表', 'level.off': '关闭',
+        'dock.hint': '下一条回复立即生效；关闭仅停止后续风格注入，历史卡片保留',
+        'dock.unavailable': '配置同步中…', 'dock.readonly': '只读模式，无法切换', 'dock.saveFail': '保存失败，已还原',
+        'followup.label': '追问：', 'draftFilled': '已填入输入框', 'draftFilledHint': '填入输入框，确认后发送',
+      },
+      en: {
+        'tag.summary': 'Key takeaways', 'tag.kv': 'Key points', 'tag.compare': 'Comparison', 'tag.metrics': 'Metrics',
+        'tag.steps': 'Steps', 'tag.flow': 'Flow', 'tag.proscons': 'Pros & cons',
+        'details': 'Evidence & details', 'best': 'Best', 'pro': 'Pros', 'con': 'Cons',
+        'streaming': 'Building card…', 'parseFail': 'Card JSON error · click to view source',
+        'copy': 'Copy', 'copied': 'Copied', 'copyFail': 'Copy failed',
+        'dock.title': 'Density', 'level.compact': 'Compact', 'level.balanced': 'Balanced', 'level.visual': 'Visual', 'level.off': 'Off',
+        'dock.hint': 'Applies to the next reply; Off only stops prompt injection, existing cards stay',
+        'dock.unavailable': 'Syncing settings…', 'dock.readonly': 'Read-only session', 'dock.saveFail': 'Save failed, reverted',
+        'followup.label': 'Follow up: ', 'draftFilled': 'Added to draft', 'draftFilledHint': 'Added to composer draft — review and send',
+      },
+    }
+
+    function makeT(localeId) {
+      const lang = String(localeId || '').toLowerCase().startsWith('zh') ? 'zh' : 'en'
+      const dict = DICTS[lang]
+      return (key) => dict[key] ?? DICTS.zh[key] ?? key
+    }
+
+    // Status accents are used ONLY on decorative bars, dots and left borders (3:1 non-text contrast),
+    // never on body text. Text always uses theme label tokens for >= 7:1 readability.
+    const TONE_COLORS = {
+      good: 'var(--dsw-alias-state-success-primary, #8fbf9f)',
+      warn: 'var(--dsw-alias-state-warn-primary, #d9a86c)',
+      bad: 'var(--dsw-alias-state-error-primary, #e08a8a)',
+      info: 'var(--dsw-alias-label-secondary, #a69e91)',
+    }
+    function toneColor(tone) { return TONE_COLORS[tone] || null }
+
+    // Warm dark overrides scoped to our own root class: warm-tinted text & surfaces
+    // reduce glare on dark backgrounds while keeping the host's dark palette intact.
+    const CSS_TEXT = `
+.dr-card, .dr-dock {
+  --dr-surface: var(--dsw-alias-bg-layer-1, #1d1a17);
+  --dr-surface-sub: var(--dsw-alias-bg-layer-2, #27231f);
+  --dr-text: var(--dsw-alias-label-primary, #e8dfd0);
+  --dr-muted: var(--dsw-alias-label-secondary, #b5ab9c);
+  --dr-border: var(--dsw-alias-border-l1, rgba(232,223,208,.11));
+}
+.dr-card {
+  margin: 8px 0; padding: 10px 12px; border-radius: 10px;
+  border: 1px solid var(--dr-border);
+  background: var(--dr-surface); color: var(--dr-text);
+  font-size: 13px; line-height: 1.5; max-width: 100%;
+  overflow: hidden; overflow-wrap: anywhere;
+}
+.dr-card h3, .dr-card p { margin: 0; }
+.dr-head { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; margin-bottom: 6px; }
+.dr-tag {
+  font-size: 11px; font-weight: 600; letter-spacing: .03em;
+  padding: 1px 7px; border-radius: 999px;
+  background: var(--dr-surface-sub); color: var(--dr-muted);
+  border: 1px solid var(--dr-border);
+}
+.dr-title { font-weight: 650; font-size: 13.5px; color: var(--dr-text); }
+.dr-head-right { margin-left: auto; display: flex; gap: 6px; align-items: center; }
+.dr-iconbtn {
+  font-size: 11px; padding: 2px 8px; border-radius: 6px; cursor: pointer;
+  border: 1px solid var(--dr-border);
+  background: transparent; color: var(--dr-muted); min-height: 24px;
+}
+.dr-iconbtn:hover { color: var(--dr-text); background: var(--dr-surface-sub); }
+.dr-lead {
+  font-size: 13.5px; font-weight: 600; line-height: 1.45; margin: 0 0 8px;
+  color: var(--dr-text);
+}
+.dr-strong { font-weight: 650; color: var(--dr-text); }
+.dr-code {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: .88em; padding: 1px 4px; border-radius: 4px;
+  background: var(--dr-surface-sub); color: var(--dr-text);
+  overflow-wrap: anywhere;
+}
+.dr-list { display: flex; flex-direction: column; gap: 4px; }
+.dr-li {
+  display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline;
+  padding: 4px 8px; border-radius: 6px;
+  background: var(--dr-surface-sub);
+  border-left: 3px solid var(--dr-accent, var(--dr-border));
+}
+.dr-li-label { font-size: 12px; color: var(--dr-muted); flex-shrink: 0; }
+.dr-li-value { font-size: 13px; font-weight: 600; color: var(--dr-text); }
+.dr-li-note { font-size: 12px; color: var(--dr-muted); flex-basis: 100%; padding-left: 2px; }
+
+.dr-table-wrap { overflow-x: auto; border-radius: 8px; border: 1px solid var(--dr-border); }
+.dr-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.dr-table th {
+  text-align: left; padding: 6px 10px; font-weight: 600; font-size: 11.5px;
+  color: var(--dr-muted); background: var(--dr-surface-sub);
+  border-bottom: 1px solid var(--dr-border); white-space: nowrap;
+}
+.dr-table td { padding: 6px 10px; border-bottom: 1px solid var(--dr-border); vertical-align: top; color: var(--dr-text); }
+.dr-table tr:last-child td { border-bottom: none; }
+.dr-table tr.dr-best td { background: color-mix(in srgb, var(--dsw-alias-state-success-primary, #8fbf9f) 9%, transparent); }
+.dr-rowname { font-weight: 600; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.dr-best-badge {
+  font-size: 10px; font-weight: 600; padding: 0 6px; border-radius: 999px;
+  border: 1px solid var(--dsw-alias-state-success-primary, #8fbf9f); color: var(--dr-text);
+}
+
+.dr-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 6px; }
+.dr-metric {
+  padding: 7px 10px; border-radius: 8px;
+  background: var(--dr-surface-sub); border: 1px solid var(--dr-border);
+  border-top: 2px solid var(--dr-accent, var(--dr-border));
+}
+.dr-metric-top { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+.dr-metric-val { font-size: 19px; font-weight: 700; letter-spacing: -.01em; line-height: 1.2; color: var(--dr-text); }
+.dr-metric-unit { font-size: 11.5px; font-weight: 500; color: var(--dr-muted); margin-left: 3px; }
+.dr-delta {
+  font-size: 11px; font-weight: 600; padding: 0 5px; border-radius: 999px;
+  border: 1px solid var(--dr-accent, var(--dr-border)); color: var(--dr-text);
+}
+.dr-metric-label { font-size: 11.5px; color: var(--dr-muted); margin-top: 3px; }
+.dr-bar { height: 4px; border-radius: 99px; background: var(--dr-border); margin-top: 6px; overflow: hidden; }
+.dr-bar-fill { height: 100%; border-radius: 99px; }
+
+.dr-steps { display: flex; flex-direction: column; }
+.dr-step { display: flex; gap: 9px; position: relative; padding-bottom: 9px; }
+.dr-step:last-child { padding-bottom: 0; }
+.dr-step-rail { display: flex; flex-direction: column; align-items: center; width: 18px; flex-shrink: 0; }
+.dr-step-dot {
+  width: 18px; height: 18px; border-radius: 50%; font-size: 10px; font-weight: 700;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--dr-surface-sub); border: 1.5px solid var(--dr-accent, var(--dr-muted));
+  color: var(--dr-text);
+}
+.dr-step-line { flex: 1; width: 1.5px; background: var(--dr-border); margin-top: 3px; }
+.dr-step-body { padding-top: 0; min-width: 0; flex: 1; }
+.dr-step-title { font-weight: 600; font-size: 12.5px; color: var(--dr-text); display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.dr-step-meta { font-size: 11px; font-weight: 400; color: var(--dr-muted); }
+.dr-step-detail { font-size: 12px; color: var(--dr-muted); margin-top: 1px; }
+
+.dr-flow { display: flex; flex-wrap: wrap; align-items: stretch; gap: 5px; }
+.dr-flow-node {
+  padding: 6px 10px; border-radius: 8px; max-width: 220px;
+  background: var(--dr-surface-sub); border: 1px solid var(--dr-border);
+  border-top: 2px solid var(--dr-accent, var(--dr-muted));
+}
+.dr-flow-arrow { align-self: center; color: var(--dr-muted); font-weight: 700; font-size: 12px; }
+
+.dr-pc { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 8px; }
+.dr-pc-col { border-radius: 8px; padding: 8px 10px; background: var(--dr-surface-sub); border: 1px solid var(--dr-border); }
+.dr-pc-head { font-size: 12px; font-weight: 650; color: var(--dr-text); margin-bottom: 4px; display: flex; align-items: center; gap: 6px; }
+.dr-pc-dot { width: 7px; height: 7px; border-radius: 50%; }
+.dr-pc-item { display: flex; gap: 6px; font-size: 12.5px; color: var(--dr-text); padding: 2px 0; }
+.dr-pc-mark { font-weight: 700; flex-shrink: 0; color: var(--dr-muted); }
+
+.dr-details { margin-top: 8px; border-top: 1px dashed var(--dr-border); padding-top: 6px; }
+.dr-details > summary {
+  cursor: pointer; list-style: none; display: flex; align-items: center; gap: 6px;
+  font-size: 11.5px; font-weight: 600; color: var(--dr-muted); user-select: none; min-height: 24px;
+}
+.dr-details > summary::-webkit-details-marker { display: none; }
+.dr-details > summary:hover { color: var(--dr-text); }
+.dr-chevron { transition: transform .15s ease; display: inline-block; font-size: 10px; }
+.dr-details[open] .dr-chevron { transform: rotate(90deg); }
+.dr-detail-block { margin-top: 6px; padding: 7px 10px; border-radius: 7px; background: var(--dsw-alias-bg-base, rgba(0,0,0,.2)); border: 1px solid var(--dr-border); }
+.dr-detail-title { font-size: 12px; font-weight: 650; color: var(--dr-text); margin-bottom: 3px; }
+.dr-detail-body { font-size: 12px; color: var(--dr-text); white-space: pre-wrap; line-height: 1.55; overflow-wrap: anywhere; }
+
+.dr-followups { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+.dr-followup-label { font-size: 11px; color: var(--dr-muted); }
+.dr-chip {
+  font-size: 12px; padding: 3px 10px; border-radius: 999px; cursor: pointer;
+  border: 1px solid var(--dsw-alias-border-l2, rgba(232,223,208,.2));
+  background: transparent; color: var(--dr-text); min-height: 26px;
+}
+.dr-chip:hover:not(:disabled) { background: var(--dr-surface-sub); border-color: var(--dsw-alias-label-secondary); }
+.dr-chip:disabled { opacity: .6; cursor: default; }
+
+.dr-skeleton {
+  margin: 6px 0; padding: 8px 12px; border-radius: 8px; font-size: 12px;
+  color: var(--dr-muted); background: var(--dr-surface); border: 1px dashed var(--dr-border);
+  display: flex; align-items: center; gap: 8px;
+}
+.dr-dot-pulse { width: 6px; height: 6px; border-radius: 50%; background: var(--dr-muted); animation: drpulse 1s infinite; }
+@keyframes drpulse { 0%,100% { opacity: .35; } 50% { opacity: 1; } }
+
+.dr-dock-wrap { display: flex; flex-direction: column; align-items: center; width: fit-content; margin: 2px auto 0; }
+.dr-dock {
+  display: flex; align-items: center; gap: 2px;
+  padding: 2px 4px 2px 10px; border-radius: 999px;
+  background: var(--dr-surface); border: 1px solid var(--dr-border);
+  font-size: 11.5px; color: var(--dr-muted);
+}
+.dr-dock-label { margin-right: 4px; color: var(--dr-muted); user-select: none; font-size: 11px; }
+.dr-dock-btn {
+  font-size: inherit; line-height: 1.4; padding: 3px 10px; min-height: 26px; border-radius: 999px;
+  border: 1px solid transparent; background: transparent; color: var(--dr-muted);
+  cursor: pointer; transition: background .12s ease, color .12s ease;
+}
+.dr-dock-btn:hover:not(:disabled) { color: var(--dr-text); background: var(--dr-surface-sub); }
+.dr-dock-btn:disabled { cursor: default; opacity: .55; }
+.dr-dock-btn.dr-active {
+  background: var(--dr-surface-sub); color: var(--dr-text); font-weight: 650;
+  border-color: var(--dsw-alias-border-l2, rgba(232,223,208,.25));
+}
+.dr-dock-note { font-size: 11px; color: var(--dsw-alias-state-error-primary, #e08a8a); margin-top: 3px; }
+`
+
+    function rich(text, keyPrefix) {
+      const str = text === undefined || text === null ? '' : String(text)
+      const parts = str.split(/(\*\*[^*]+\*\*|`[^`]+`)/g)
+      return parts.map((part, i) => {
+        if (!part) return null
+        if (part.startsWith('**') && part.endsWith('**')) return h('strong', { key: `${keyPrefix || 'r'}-${i}`, className: 'dr-strong' }, part.slice(2, -2))
+        if (part.startsWith('`') && part.endsWith('`')) return h('code', { key: `${keyPrefix || 'r'}-${i}`, className: 'dr-code' }, part.slice(1, -1))
+        return part
+      })
+    }
+
+    function arr(v) { return Array.isArray(v) ? v : [] }
+
+    function parseCard(code) {
+      let raw = String(code || '').trim()
+      if (!raw) return { ok: false }
+      raw = raw.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim()
+      // Strip trailing commas before } or ] — the #1 model JSON slip.
+      const tolerant = raw.replace(/,\s*([}\]])/g, '$1')
+      for (const candidate of [raw, tolerant]) {
+        try {
+          const obj = JSON.parse(candidate)
+          if (obj && typeof obj === 'object' && !Array.isArray(obj)) return { ok: true, data: normalizeCard(obj) }
+        } catch { /* try next candidate */ }
+      }
+      return { ok: false }
+    }
+
+    function normalizeCard(obj) {
+      const kindAliases = {
+        summary: 'summary', kv: 'kv', points: 'summary', verdict: 'summary',
+        compare: 'compare', comparison: 'compare', table: 'compare',
+        metrics: 'metrics', metric: 'metrics', kpi: 'metrics',
+        steps: 'steps', step: 'steps', todo: 'steps',
+        flow: 'flow', pipeline: 'flow',
+        proscons: 'proscons', pros_cons: 'proscons', tradeoffs: 'proscons',
+      }
+      let rawKind = String(obj.kind || obj.type || '').toLowerCase()
+      let items = arr(obj.items)
+      if (!items.length && Array.isArray(obj.rows)) items = obj.rows
+      if (!items.length && Array.isArray(obj.points)) items = obj.points
+      if (!rawKind) {
+        if (obj.columns || items.some((it) => Array.isArray(it?.cells))) rawKind = 'compare'
+        else if (items.some((it) => it && typeof it === 'object' && it.ratio !== undefined)) rawKind = 'metrics'
+        else if (Array.isArray(obj.pros) || Array.isArray(obj.cons)) rawKind = 'proscons'
+        else rawKind = 'summary'
+      }
+      const kind = kindAliases[rawKind] || (items.some((it) => Array.isArray(it?.cells)) ? 'compare' : 'summary')
+      if (kind === 'proscons' && !items.length && (obj.pros || obj.cons)) {
+        items = [
+          ...arr(obj.pros).map((x) => ({ side: 'pro', text: String(x?.text ?? x) })),
+          ...arr(obj.cons).map((x) => ({ side: 'con', text: String(x?.text ?? x) })),
+        ]
+      }
+      return {
+        kind,
+        title: obj.title ? String(obj.title) : '',
+        lead: obj.lead ? String(obj.lead) : (obj.conclusion ? String(obj.conclusion) : ''),
+        columns: arr(obj.columns || obj.headers).map(String),
+        items,
+        details: arr(obj.details || obj.notes).map((d, i) => typeof d === 'string'
+          ? { title: `${i + 1}`, body: d }
+          : { title: String(d?.title ?? `详情 ${i + 1}`), body: String(d?.body ?? d?.content ?? '') })
+          .filter((d) => d.body.trim()),
+        followups: arr(obj.followups).map(String).filter(Boolean).slice(0, 4),
+      }
+    }
+
+    function statusMeta(status) {
+      switch (status) {
+        case 'done': return { sym: '✓', color: toneColor('good') }
+        case 'active': case 'running': return { sym: '●', color: toneColor('info') }
+        case 'warn': case 'blocked': return { sym: '!', color: toneColor('warn') }
+        default: return { sym: '○', color: 'var(--dsw-alias-label-secondary)' }
+      }
+    }
+
+    function SummaryList({ items }) {
+      return h('div', { className: 'dr-list' }, items.map((it, i) => {
+        if (typeof it !== 'object' || it === null) return h('div', { key: i, className: 'dr-li' }, h('span', { className: 'dr-li-value' }, rich(String(it), `p${i}`)))
+        const color = toneColor(it.tone)
+        return h('div', { key: i, className: 'dr-li', style: color ? { '--dr-accent': color } : undefined },
+          it.label ? h('span', { className: 'dr-li-label' }, rich(it.label, `l${i}`)) : null,
+          h('span', { className: 'dr-li-value' }, rich(it.value ?? it.text ?? '', `v${i}`)),
+          it.note ? h('span', { className: 'dr-li-note' }, rich(it.note, `n${i}`)) : null)
+      }))
+    }
+
+    function CompareTable({ card, t }) {
+      let columns = card.columns.slice()
+      let maxCells = 0
+      const rows = card.items.map((it) => {
+        if (Array.isArray(it)) {
+          maxCells = Math.max(maxCells, it.length)
+          return { name: '', cells: it.map(String), best: false }
+        }
+        if (it && typeof it === 'object') {
+          let cells = Array.isArray(it.cells) ? it.cells.map(String) : null
+          if (!cells) {
+            const keys = Object.keys(it).filter((k) => !['name', 'label', 'option', 'best', 'recommended', 'tone'].includes(k))
+            if (!columns.length) columns = keys
+            cells = (columns.length ? columns : keys).map((c) => String(it[c] ?? '—'))
+          }
+          maxCells = Math.max(maxCells, cells.length)
+          return {
+            name: String(it.name ?? it.label ?? it.option ?? ''),
+            cells,
+            best: Boolean(it.best || it.recommended),
+          }
+        }
+        return { name: String(it), cells: [], best: false }
+      })
+      if (!columns.length && maxCells > 0) columns = Array.from({ length: maxCells }, (_, i) => `维度 ${i + 1}`)
+      return h('div', { className: 'dr-table-wrap' },
+        h('table', { className: 'dr-table' },
+          h('thead', null, h('tr', null,
+            h('th', null, ''),
+            columns.map((c, i) => h('th', { key: i }, rich(c, `c${i}`))))),
+          h('tbody', null, rows.map((r, i) => h('tr', { key: i, className: r.best ? 'dr-best' : '' },
+            h('td', null, h('span', { className: 'dr-rowname' },
+              rich(r.name || `#${i + 1}`, `rn${i}`),
+              r.best ? h('span', { className: 'dr-best-badge' }, t('best')) : null)),
+            columns.map((_, ci) => h('td', { key: ci }, rich(r.cells[ci] ?? '—', `td${i}-${ci}`))))))))
+    }
+
+    function MetricsGrid({ items }) {
+      return h('div', { className: 'dr-metrics' }, items.map((it, i) => {
+        if (typeof it !== 'object' || it === null) it = { label: '', value: String(it) }
+        const accent = toneColor(it.tone)
+        const ratio = typeof it.ratio === 'number' ? Math.max(0, Math.min(1, it.ratio)) : null
+        return h('div', { key: i, className: 'dr-metric', style: accent ? { '--dr-accent': accent } : undefined },
+          h('div', { className: 'dr-metric-top' },
+            h('span', { className: 'dr-metric-val' },
+              rich(it.value ?? '—', `mv${i}`),
+              it.unit ? h('span', { className: 'dr-metric-unit' }, String(it.unit)) : null),
+            it.delta ? h('span', { className: 'dr-delta' }, String(it.delta)) : null),
+          h('div', { className: 'dr-metric-label' }, rich(it.label ?? '', `ml${i}`)),
+          ratio !== null ? h('div', { className: 'dr-bar' },
+            h('div', { className: 'dr-bar-fill', style: { width: `${ratio * 100}%`, background: accent || 'var(--dsw-alias-label-secondary)' } })) : null)
+      }))
+    }
+
+    function StepsList({ items }) {
+      return h('div', { className: 'dr-steps' }, items.map((it, i) => {
+        if (typeof it !== 'object' || it === null) it = { title: String(it) }
+        const st = statusMeta(it.status)
+        return h('div', { key: i, className: 'dr-step' },
+          h('div', { className: 'dr-step-rail' },
+            h('div', { className: 'dr-step-dot', style: { '--dr-accent': st.color } }, st.sym),
+            i < items.length - 1 ? h('div', { className: 'dr-step-line' }) : null),
+          h('div', { className: 'dr-step-body' },
+            h('div', { className: 'dr-step-title' },
+              h('span', null, rich(it.title ?? it.label ?? `步骤 ${i + 1}`, `st${i}`)),
+              it.meta ? h('span', { className: 'dr-step-meta' }, String(it.meta)) : null),
+            (it.detail || it.note) ? h('div', { className: 'dr-step-detail' }, rich(it.detail ?? it.note, `sd${i}`)) : null))
+      }))
+    }
+
+    function FlowChain({ items }) {
+      return h('div', { className: 'dr-flow' }, items.flatMap((it, i) => {
+        if (typeof it !== 'object' || it === null) it = { title: String(it) }
+        const st = statusMeta(it.status)
+        const nodes = []
+        if (i > 0) nodes.push(h('span', { key: `a${i}`, className: 'dr-flow-arrow' }, '→'))
+        nodes.push(h('div', { key: `n${i}`, className: 'dr-flow-node', style: { '--dr-accent': st.color } },
+          h('div', { style: { fontWeight: 600, fontSize: '12.5px', color: 'var(--dr-text)' } }, rich(it.title ?? it.label ?? '', `ft${i}`)),
+          it.detail ? h('div', { style: { fontSize: '11.5px', color: 'var(--dr-muted)', marginTop: '2px' } }, rich(it.detail, `fd${i}`)) : null))
+        return nodes
+      }))
+    }
+
+    function ProsCons({ items, t }) {
+      const pros = items.filter((it) => (typeof it === 'object' && it !== null ? (it.side === 'pro' || it.type === 'pro') : true))
+      const cons = items.filter((it) => (typeof it === 'object' && it !== null ? (it.side === 'con' || it.type === 'con') : false))
+      const renderCol = (list, label, mark, color) => h('div', { className: 'dr-pc-col' },
+        h('div', { className: 'dr-pc-head' }, h('span', { className: 'dr-pc-dot', style: { background: color } }), label),
+        list.map((it, i) => h('div', { key: i, className: 'dr-pc-item' },
+          h('span', { className: 'dr-pc-mark' }, mark),
+          h('span', null, rich(typeof it === 'string' ? it : (it.text ?? it.value ?? ''), `pc${mark}${i}`)))))
+      return h('div', { className: 'dr-pc' },
+        renderCol(pros, t('pro'), '+', toneColor('good')),
+        renderCol(cons, t('con'), '−', toneColor('bad')))
+    }
+
+    function PlainBody({ text }) {
+      const lines = String(text).split('\n')
+      return h('div', { className: 'dr-detail-body' }, lines.map((line, i) => {
+        const bullet = /^[-*•]\s+(.*)$/.exec(line)
+        if (bullet) return h('div', { key: i, style: { paddingLeft: '10px', textIndent: '-10px', marginBottom: '2px' } }, '• ', rich(bullet[1], `bl${i}`))
+        return h('div', { key: i }, rich(line, `ln${i}`))
+      }))
+    }
+
+    function pickField(obj, keys, fallback = '') {
+      for (const k of keys) {
+        if (obj[k] !== undefined && obj[k] !== null) return obj[k]
+      }
+      return fallback
+    }
+
+    function cardToPlainText(card) {
+      const lines = []
+      if (card.title) lines.push(`【${card.title}】`)
+      if (card.lead) lines.push(card.lead)
+      if (card.kind === 'compare' && card.columns.length) lines.push('项目 | ' + card.columns.join(' | '))
+      for (const it of card.items) {
+        if (it && typeof it === 'object') {
+          if (Array.isArray(it)) lines.push(it.join(' | '))
+          else if (it.cells) lines.push(`${it.name || ''}: ${it.cells.join(' | ')}`)
+          else if (card.kind === 'metrics') lines.push(`${it.label ?? ''}: ${pickField(it, ['value'], '')}${it.unit ? it.unit : ''}${it.delta ? ` (${it.delta})` : ''}`)
+          else if (card.kind === 'steps' || card.kind === 'flow') lines.push(`${it.title || it.label || ''}${it.meta ? ` [${it.meta}]` : ''}${it.detail ? ` — ${it.detail}` : ''}`)
+          else if (card.kind === 'proscons') lines.push(`${it.side === 'con' ? '缺点' : '优点'}: ${it.text || it.value || ''}`)
+          else lines.push(`${it.label || it.title || ''}: ${pickField(it, ['value', 'text'], '')}${it.note ? `（${it.note}）` : ''}`)
+        } else lines.push(String(it))
+      }
+      for (const d of card.details) lines.push(`- ${d.title}: ${d.body.replace(/\s+/g, ' ')}`)
+      return lines.join('\n')
+    }
+
+    function useLocaleId(localeService) {
+      const subscribe = useMemo(() => (fn) => (localeService?.subscribe ? localeService.subscribe(fn) : () => {}), [localeService])
+      const getSnapshot = useMemo(() => () => localeService?.getSnapshot?.()?.active, [localeService])
+      return useSyncExternalStore(subscribe, getSnapshot) || 'zh-CN'
+    }
+
+    function DenseCard(props) {
+      const t = makeT(props.localeId)
+      const [copyState, setCopyState] = useState('idle')
+      const [pendingIdx, setPendingIdx] = useState(-1)
+      const timerRef = useRef(null)
+      useEffect(() => () => { if (timerRef.current) clearTimeout(timerRef.current) }, [])
+      const parsed = useMemo(() => parseCard(props.code), [props.code])
+
+      if (!parsed.ok) {
+        if (props.streaming) {
+          return h('div', { className: 'dr-skeleton' }, h('span', { className: 'dr-dot-pulse' }), t('streaming'))
+        }
+        // Default OPEN on parse failure so the user never loses information.
+        return h('div', { className: 'dr-card' },
+          h('details', { open: true, className: 'dr-details', style: { borderTop: 'none', marginTop: 0, paddingTop: 0 } },
+            h('summary', null, h('span', { className: 'dr-chevron' }, '▸'), t('parseFail')),
+            h('div', { className: 'dr-detail-block' },
+              h('div', { className: 'dr-detail-body', style: { fontFamily: 'monospace' } }, String(props.code || '')))))
+      }
+
+      const card = parsed.data
+      // Compact summary with < 4 items and no rich structure renders as clean list rows, not padded tiles.
+      const renderKind = card.kind
+      let body = null
+      switch (renderKind) {
+        case 'compare': body = h(CompareTable, { card, t }); break
+        case 'metrics': body = h(MetricsGrid, { items: card.items }); break
+        case 'steps': body = h(StepsList, { items: card.items }); break
+        case 'flow': body = h(FlowChain, { items: card.items }); break
+        case 'proscons': body = h(ProsCons, { items: card.items, t }); break
+        default: body = h(SummaryList, { items: card.items })
+      }
+
+      const handleFollowup = (q, i) => {
+        if (pendingIdx !== -1) return
+        setPendingIdx(i)
+        timerRef.current = setTimeout(() => setPendingIdx(-1), 1500)
+        const actions = props.inputActions
+        if (!actions) {
+          if (navigator.clipboard?.writeText) navigator.clipboard.writeText(q).catch(() => {})
+          return
+        }
+        try {
+          const span = typeof actions.captureInsertion === 'function' ? actions.captureInsertion() : null
+          const ok = span && typeof actions.insertText === 'function' ? actions.insertText(q, span) : true
+          if (!ok) actions.setDraft(q)
+          // Insert into composer draft ONLY — never auto-submit. The user reviews and hits Enter.
+        } catch { try { actions.setDraft(q) } catch { /* ignore */ } }
+      }
+
+      return h('section', { className: 'dr-card', 'data-dense-kind': card.kind },
+        (card.title || card.kind) ? h('div', { className: 'dr-head' },
+          h('span', { className: 'dr-tag' }, t(`tag.${card.kind}`)),
+          card.title ? h('span', { className: 'dr-title' }, rich(card.title, 'title')) : null,
+          h('div', { className: 'dr-head-right' },
+            h('button', {
+              type: 'button', className: 'dr-iconbtn',
+              onClick: async () => {
+                try {
+                  if (!navigator.clipboard?.writeText) throw new Error('no clipboard')
+                  await navigator.clipboard.writeText(cardToPlainText(card))
+                  setCopyState('ok')
+                } catch { setCopyState('fail') }
+                timerRef.current = setTimeout(() => setCopyState('idle'), 1500)
+              },
+            }, copyState === 'ok' ? t('copied') : copyState === 'fail' ? t('copyFail') : t('copy')))) : null,
+        card.lead ? h('p', { className: 'dr-lead' }, rich(card.lead, 'lead')) : null,
+        body,
+        card.details.length ? h('details', { className: 'dr-details' },
+          h('summary', null,
+            h('span', { className: 'dr-chevron' }, '▸'),
+            h('span', null, `${t('details')} (${card.details.length})`)),
+          card.details.map((d, i) => h('div', { key: i, className: 'dr-detail-block' },
+            d.title ? h('div', { className: 'dr-detail-title' }, rich(d.title, `dt${i}`)) : null,
+            h(PlainBody, { text: d.body })))) : null,
+        card.followups.length ? h('div', { className: 'dr-followups' },
+          h('span', { className: 'dr-followup-label' }, t('followup.label')),
+          card.followups.map((q, i) => h('button', {
+            key: i, type: 'button', className: 'dr-chip',
+            disabled: pendingIdx !== -1,
+            title: t('draftFilledHint'),
+            onClick: () => handleFollowup(q, i),
+          }, (pendingIdx === i ? `✓ ${t('draftFilled')}` : q + ' ↙')))) : null)
+    }
+
+    function makeDensityDock(form, localeService) {
+      function DensityDock() {
+        const subscribe = useMemo(() => (fn) => form.subscribe(fn), [])
+        const getSnapshot = useMemo(() => () => form.getSnapshot(), [])
+        const snap = useSyncExternalStore(subscribe, getSnapshot)
+        const localeId = useLocaleId(localeService)
+        const t = makeT(localeId)
+        const [pendingLevel, setPendingLevel] = useState(null)
+        const [errorMsg, setErrorMsg] = useState('')
+        const busyRef = useRef(false)
+        const seqRef = useRef(0)
+
+        const loading = !snap || snap.status !== 'ready' || !snap.value
+        const writable = !loading && snap.writable !== false
+        const val = snap?.value || {}
+        // Optimistic preview of the latest click; always superseded by committed snap.value.
+        const effective = pendingLevel || (val.enabled === false ? 'off' : (val.level || 'balanced'))
+
+        const choose = (level) => {
+          if (busyRef.current || loading || !writable) return
+          busyRef.current = true
+          const seq = ++seqRef.current
+          setPendingLevel(level)
+          setErrorMsg('')
+
+          // Always send BOTH fields atomically via mutate so stale enabled flags can never win.
+          // NEVER pass expectedRevision here: ConfigFormController tracks pendingRevision
+          // internally, and passing a snapshot revision causes SettingsConflictError.
+          const targetEnabled = level !== 'off'
+          const targetLevel = level === 'off' ? (val.level || 'balanced') : level
+          const ops = [
+            { op: 'set', path: ['level'], value: targetLevel },
+            { op: 'set', path: ['enabled'], value: targetEnabled },
+          ]
+          const run = typeof form.mutate === 'function'
+            ? form.mutate(ops)
+            : Promise.resolve(form.set('level', targetLevel)).then(() => form.set('enabled', targetEnabled))
+
+          Promise.resolve(run)
+            .then((ok) => {
+              if (seq !== seqRef.current) return
+              if (ok === false) setErrorMsg(t('dock.saveFail'))
+            })
+            .catch(() => { if (seq === seqRef.current) setErrorMsg(t('dock.saveFail')) })
+            .finally(() => {
+              if (seq !== seqRef.current) return
+              busyRef.current = false
+              setPendingLevel(null)
+            })
+        }
+
+        const options = [
+          ['compact', t('level.compact')],
+          ['balanced', t('level.balanced')],
+          ['visual', t('level.visual')],
+          ['off', t('level.off')],
+        ]
+        const note = !loading && !writable ? t('dock.readonly') : errorMsg
+        return h('div', { className: 'dr-dock-wrap' },
+          h('div', {
+            className: 'dr-dock',
+            title: loading ? t('dock.unavailable') : t('dock.hint'),
+          },
+          h('span', { className: 'dr-dock-label' }, `⚡ ${t('dock.title')}`),
+          options.map(([key, label]) => h('button', {
+            key, type: 'button',
+            className: `dr-dock-btn${effective === key && !loading ? ' dr-active' : ''}`,
+            'aria-pressed': effective === key && !loading ? 'true' : 'false',
+            disabled: loading || !writable,
+            onClick: () => choose(key),
+          }, label))),
+          note ? h('div', { className: 'dr-dock-note', role: 'alert' }, note) : null)
+      }
+      return DensityDock
+    }
+
+    return {
+      inject: ['slots', 'configForms', 'locale'],
+      apply(ctx) {
+        ctx.effect(() => {
+          const style = document.createElement('style')
+          style.setAttribute('data-dsh-dense-reply', '1')
+          style.textContent = CSS_TEXT
+          document.head.appendChild(style)
+          return () => { style.remove() }
+        }, 'dense-reply: styles')
+
+        const FenceLayer = function DenseFenceLayer(props) {
+          const localeId = useLocaleId(ctx.locale)
+          return h(DenseCard, { ...props, localeId })
+        }
+
+        for (const key of ['dense', 'dsh-card']) {
+          ctx.slots.inject('conversation.chat.markdown.fence', () => ctx.slots.register({
+            name: 'conversation.chat.markdown.fence',
+            key,
+            id: `@local/dsh-dense-reply/fence-${key}`,
+            order: 0,
+          }, FenceLayer))
+        }
+
+        const form = ctx.configForms.get('dense-reply')
+        const Dock = makeDensityDock(form, ctx.locale)
+        ctx.slots.inject('conversation.composer.dock', () => ctx.slots.register({
+          name: 'conversation.composer.dock',
+          id: 'dense-reply-dock',
+          order: 40,
+        }, Dock))
+      },
+    }
+  },
+})

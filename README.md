@@ -1,0 +1,52 @@
+# 高密度回复（@local/dsh-dense-reply）
+
+解决 Agent 回复“字多信息少、读起来累”的问题，包含两层配合：
+
+## 1. 让模型少写废话（Host 提示词注入）
+通过 `ctx.systemPrompt.section()` 注入高密度回复规则：
+- **结论先行**：第一句话直接给答案或推荐动作，禁止“好的 / 当然 / 下面为你”等寒暄与复述问题。
+- **砍掉零信息文字**：不复述工具调用流水账、不做段末重复总结。
+- **分层折叠**：背景推理、证据与次要细节放进结构化卡片的 `details` 折叠区，用户想看再展开。
+- **三档风格 + 开关**：
+  - `compact`（极简结论）：正文 ≤ 150 字 + 最多 4 条要点或 1 张卡片。
+  - `balanced`（均衡高密度，默认）：结论一句话 + 关键对比/指标卡片 + 简短补充。
+  - `visual`（强可视化）：能画成对比、指标、流程的都放进卡片，正文导读 ≤ 3 行。
+
+## 2. 让结构化内容真正“可视化”（Client 卡片渲染）
+通过 `conversation.chat.markdown.fence`（语言 `dense`）把模型输出的紧凑 JSON 渲染为暗色卡片：
+- `summary` / `kv`：结论速览卡片
+- `compare`：多方案横向对比表（支持高亮推荐项）
+- `metrics`：大数字指标 + 变化徽标 + 进度条
+- `steps`：带状态节点的步骤时间线
+- `flow`：横向流程链
+- `proscons`：优势 / 风险双栏
+
+附加交互：
+- **details 折叠**：默认收起详细依据与推导，点击展开。
+- **followups 一键追问**：点击追问建议直接发送给当前会话（会话运行中则填入输入框）。
+- **复制摘要**：一键复制卡片纯文本要点。
+
+## 3. 即时控制
+- 输入框下方常驻胶囊工具栏：`⚡ 回复密度 [极简 | 均衡 | 可视 | 关闭]`，点击即时热更新 Host 配置（`volatile` 字段，不重启插件、不打断当前对话）。
+- 斜杠命令：`/dense compact`、`/dense balanced`、`/dense visual`、`/dense off`。
+- 高级自定义：可在插件配置的 `customInstruction` 中追加自己的风格偏好（例如“每句话不超过 20 字”、“优先用表格”）。
+
+## 安装
+
+### 方式一：本地目录安装（本仓库已在本机时）
+通过 DSH 界面 **插件（Plugins）→ 添加插件（Add plugin）** 选择本目录 `dsh-dense-reply`，或在对话中让 Agent 调用 `plugin_manager`（`install_bundle`，target 填本目录绝对路径）。
+
+### 方式二：从 GitHub 安装（私人仓库需先克隆到本地）
+这是私人仓库，直接通过 DSH 在线拉取需要认证；最稳妥的方式是先 clone 再本地安装：
+
+```bash
+git clone https://github.com/XYQuanly/dsh-dense-reply.git
+dsh plugin --profile desktop add ./dsh-dense-reply
+```
+
+也可以在 DSH 对话里直接让 Agent 执行安装（它会调用内置插件管理器，无需你手动敲命令）：
+> 帮我安装 GitHub 上的插件：把 https://github.com/XYQuanly/dsh-dense-reply.git 克隆到本地，然后用 plugin_manager 的 install_bundle 安装它。
+
+## 卸载与关闭
+- 临时关闭：点工具栏「关闭」或发送 `/dense off`。
+- 彻底卸载：在插件页卸载本 bundle；提示词 section 与卡片插槽会随插件卸载自动清理（已生成的历史卡片会退回为普通 `dense` 代码块显示，不会丢内容）。

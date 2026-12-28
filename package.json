@@ -1,0 +1,45 @@
+{
+  "name": "@local/dsh-dense-reply",
+  "version": "0.1.0",
+  "private": true,
+  "description": "提高 Agent 回复的信息密度与可视化程度：结论先行、结构化卡片、折叠详情与一键追问。",
+  "license": "MIT",
+  "author": "XYQuanly",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/XYQuanly/dsh-dense-reply.git"
+  },
+  "type": "module",
+  "engines": {
+    "dsh": "^0.4.0-rc.1"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "icon.svg",
+    "README.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-chat",
+        "@deepseek-ai/dsh-client-ui-conversation"
+      ]
+    }
+  }
+}

@@ -1,0 +1,7 @@
+- insert:
+    - id: dense-reply
+      name: '@local/dsh-dense-reply'
+      config:
+        enabled: true
+        level: balanced
+        customInstruction: ''
