@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Dense replies",
-    "description": "Makes agent answers lead with the conclusion, drop filler and repeated summaries, and present key facts as structured cards (summary, comparison, bar charts, metrics, steps/flow, pros & cons). Evidence and reasoning fold by default with one-click follow-ups. A composer dock switches between Auto, Compact, Balanced, Visual, and Off instantly for the next reply, with zero extra model requests; /dense works too.",
+    "description": "Makes agent answers lead with the conclusion, drop filler and repeated summaries, and present key facts as structured cards (results, diagnosis, decisions, comparison, bar charts, metrics, steps/flow, pros & cons). Evidence and reasoning fold by default with one-click follow-ups. A composer dock switches between Auto, Compact, Balanced, Visual, and Off instantly for the next reply, with zero extra model requests; /dense works too.",
     "detail": "docs/DETAIL.md"
   }
 }

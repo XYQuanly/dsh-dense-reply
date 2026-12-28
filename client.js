@@ -7,6 +7,7 @@ window.__ModuleLoader__.load({
 
     const DICTS = {
       zh: {
+        'tag.result': '工作成果', 'tag.diagnosis': '故障诊断', 'tag.decision': '方案决策', 'risks': '风险与限制', 'brief': '复制摘要', 'full': '复制全文',
         'tag.chart': '数据对比', 'level.auto': '自动', 'theme': '卡片主题', 'system': '跟随', 'paper': '纸白', 'ink': '墨夜',
         'tag.summary': '要点速览', 'tag.kv': '要点', 'tag.compare': '方案对比', 'tag.metrics': '核心指标',
         'tag.steps': '执行步骤', 'tag.flow': '流程', 'tag.proscons': '利弊分析',
@@ -19,6 +20,7 @@ window.__ModuleLoader__.load({
         'followup.label': '追问：', 'draftFilled': '已填入输入框', 'draftFilledHint': '填入输入框，确认后发送',
       },
       en: {
+        'tag.result': 'Result', 'tag.diagnosis': 'Diagnosis', 'tag.decision': 'Decision', 'risks': 'Risks & limits', 'brief': 'Copy summary', 'full': 'Copy all',
         'tag.chart': 'Bar chart', 'level.auto': 'Auto', 'theme': 'Card theme', 'system': 'System', 'paper': 'Paper', 'ink': 'Ink',
         'tag.summary': 'Key takeaways', 'tag.kv': 'Key points', 'tag.compare': 'Comparison', 'tag.metrics': 'Metrics',
         'tag.steps': 'Steps', 'tag.flow': 'Flow', 'tag.proscons': 'Pros & cons',
@@ -95,7 +97,21 @@ window.__ModuleLoader__.load({
   border: 1px solid var(--dr-border);
 }
 .dr-title { font-weight: 650; font-size: 13.5px; color: var(--dr-text); }
-.dr-head-right { margin-left: auto; display: flex; gap: 6px; align-items: center; }
+.dr-card .dr-task { margin: 0; display: grid; gap: 0; }
+.dr-task-row { display: grid; grid-template-columns: minmax(4em, 20%) minmax(0, 1fr); gap: 12px; padding: 8px 2px; }
+.dr-task-row + .dr-task-row { border-top: 1px solid var(--dr-border); }
+.dr-task-row dt, .dr-task-note { color: var(--dr-muted); font-size: 12px; }
+.dr-task-row dd { margin: 0; font-weight: 550; }
+.dr-task-note { margin-top: 3px; font-weight: 400; }
+.dr-card[data-dense-kind="diagnosis"] .dr-tag { --dr-brand: #c48433; }
+.dr-card[data-dense-kind="decision"] .dr-tag { --dr-brand: #8877da; }
+.dr-risks {
+  white-space: pre-wrap; overflow-wrap: anywhere;
+  margin: 0 0 10px; padding: 8px 10px; border-radius: 6px;
+  background: color-mix(in srgb, #da932a 12%, var(--dr-surface));
+  border-left: 3px solid #ce8931; color: var(--dr-text);
+}
+.dr-head-right { flex-wrap: wrap; margin-left: auto; display: flex; gap: 6px; align-items: center; }
 .dr-iconbtn {
   font-size: 11px; padding: 2px 8px; border-radius: 6px; cursor: pointer;
   border: 1px solid var(--dr-border);
@@ -272,6 +288,7 @@ window.__ModuleLoader__.load({
   .dr-chart { gap: 10px 6px; font-size: 12px; }
   .dr-head .dr-title { order: 3; flex-basis: 100%; }
   .dr-li-label { flex-shrink: 1; }
+  .dr-task-row { grid-template-columns: 1fr; gap: 2px; }
   .dr-table td:first-child { min-width: 6em; }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -314,7 +331,7 @@ window.__ModuleLoader__.load({
             typeof item.label !== 'string' || !item.label.trim() || !Number.isFinite(item.value)
           ))) return { ok: false }
           if (data.kind === 'compare') data.table = comparison(data)
-          if (data.items.length || data.lead || data.details.length) return { ok: true, data }
+          if (data.risks.length || data.items.length || data.lead || data.details.length) return { ok: true, data }
         } catch { /* Keep the original block visible for unsupported values. */ }
       }
       return { ok: false }
@@ -325,6 +342,7 @@ window.__ModuleLoader__.load({
         __proto__: null,
         summary: 'summary', kv: 'kv', points: 'summary', verdict: 'summary',
         compare: 'compare', comparison: 'compare', table: 'compare',
+        result: 'result', diagnosis: 'diagnosis', decision: 'decision',
         chart: 'chart', bar: 'chart',
         metrics: 'metrics', metric: 'metrics', kpi: 'metrics',
         steps: 'steps', step: 'steps', todo: 'steps',
@@ -349,17 +367,40 @@ window.__ModuleLoader__.load({
           ...arr(obj.cons).map((x) => ({ side: 'con', text: String(x?.text ?? x) })),
         ]
       }
+      if (obj.details != null && (!Array.isArray(obj.details) || obj.details.some(d =>
+        typeof d !== 'string' && typeof (d?.body ?? d?.content) !== 'string'))) {
+        throw new TypeError('Invalid detail format')
+      }
+      const risks = typeof obj.risks === 'string' ? [obj.risks] : obj.risks ?? []
+      if (!Array.isArray(risks) || risks.some(r => typeof r !== 'string' || !r.trim())) {
+        throw new TypeError('Invalid risk format')
+      }
+      if (['result', 'diagnosis', 'decision'].includes(kind)) {
+        const validRow = it => typeof it === 'string' || (
+          ['string', 'number', 'boolean'].includes(typeof (it.value ?? it.text)) &&
+          [it.label, it.note].every(v => v == null || typeof v === 'string'))
+        if (!items.length || !items.every(validRow)) throw new TypeError('Invalid task rows')
+      }
+      const visibleRisks = new Set(risks)
+      const details = []
+      for (const d of arr(obj.details || obj.notes)) {
+        const title = String(d?.title ?? '')
+        const body = typeof d === 'string' ? d : String(d?.body ?? d?.content ?? '')
+        if (!body.trim()) continue
+        // Older cards may explicitly label a whole detail section as a warning.
+        if (/^(?:风险(?:与限制|提示)?|未验证(?:事项|项)?|失败项|已知限制|risks?|warnings?|limitations?|unverified)$/i.test(title.trim())) {
+          visibleRisks.add(title + ' · ' + body)
+        } else details.push({ title, body })
+      }
       return {
+        risks: [...visibleRisks],
         kind,
         unit: String(obj.unit ?? ''),
         title: obj.title ? String(obj.title) : '',
         lead: obj.lead ? String(obj.lead) : (obj.conclusion ? String(obj.conclusion) : ''),
         columns: arr(obj.columns || obj.headers).map(String),
         items,
-        details: arr(obj.details || obj.notes).map((d, i) => typeof d === 'string'
-          ? { title: `${i + 1}`, body: d }
-          : { title: String(d?.title ?? `详情 ${i + 1}`), body: String(d?.body ?? d?.content ?? '') })
-          .filter((d) => d.body.trim()),
+        details,
         followups: arr(obj.followups).filter(q => typeof q === 'string' && q.trim()).slice(0, 3),
       }
     }
@@ -371,6 +412,16 @@ window.__ModuleLoader__.load({
         case 'warn': case 'blocked': return { sym: '!', color: toneColor('warn') }
         default: return { sym: '○', color: 'var(--dsw-alias-label-secondary)' }
       }
+    }
+
+    function TaskRows({ items }) {
+      return h('dl', { className: 'dr-task' }, items.map((item, i) => {
+        const row = typeof item === 'string' ? { value: item } : item
+        return h('div', { className: 'dr-task-row', key: i },
+          h('dt', null, rich(row.label || String(i + 1).padStart(2, '0'), 'label' + i)),
+          h('dd', null, rich(row.value ?? row.text, 'value' + i),
+            row.note ? h('div', { className: 'dr-task-note' }, rich(row.note, 'note' + i)) : null))
+      }))
     }
 
     function SummaryList({ items }) {
@@ -532,7 +583,7 @@ window.__ModuleLoader__.load({
       return fallback
     }
 
-    function cardToPlainText(card) {
+    function cardToPlainText(card, full, t) {
       const lines = []
       if (card.title) lines.push(`【${card.title}】`)
       if (card.lead) lines.push(card.lead)
@@ -551,7 +602,8 @@ window.__ModuleLoader__.load({
           } else lines.push(String(it))
         }
       }
-      for (const d of card.details) lines.push(`- ${d.title}: ${d.body.replace(/\s+/g, ' ')}`)
+      for (const risk of card.risks) lines.push(`⚠ ${t('risks')}: ${risk}`)
+      if (full) for (const d of card.details) lines.push(d.title ? `- ${d.title}: ${d.body}` : d.body)
       return lines.join('\n')
     }
 
@@ -592,6 +644,9 @@ window.__ModuleLoader__.load({
       let body = null
       switch (renderKind) {
         case 'compare': body = h(CompareTable, { card, t }); break
+        case 'result':
+        case 'diagnosis':
+        case 'decision': body = h(TaskRows, { items: card.items }); break
         case 'chart': body = h(BarChart, { card }); break
         case 'metrics': body = h(MetricsGrid, { items: card.items }); break
         case 'steps': body = h(StepsList, { items: card.items }); break
@@ -631,27 +686,27 @@ window.__ModuleLoader__.load({
           h('span', { className: 'dr-tag' }, t(`tag.${card.kind}`)),
           card.title ? h('span', { className: 'dr-title' }, rich(card.title, 'title')) : null,
           h('div', { className: 'dr-head-right' },
-            h('button', {
-              type: 'button', className: 'dr-iconbtn',
+            (card.details.length ? ['brief', 'full'] : ['copy']).map(mode => h('button', {
+              key: mode, type: 'button', className: 'dr-iconbtn', 'data-copy': mode,
               onClick: async () => {
                 try {
-                  if (!navigator.clipboard?.writeText) throw new Error('no clipboard')
-                  await navigator.clipboard.writeText(cardToPlainText(card))
-                  setCopyState('ok')
-                } catch { setCopyState('fail') }
+                  await navigator.clipboard.writeText(cardToPlainText(card, mode === 'full', t))
+                  setCopyState(mode + ':ok')
+                } catch { setCopyState(mode + ':fail') }
                 clearTimeout(copyTimer.current)
                 copyTimer.current = setTimeout(() => setCopyState('idle'), 1500)
               },
-            }, copyState === 'ok' ? t('copied') : copyState === 'fail' ? t('copyFail') : t('copy')))) : null,
+            }, copyState === mode + ':ok' ? t('copied') : copyState === mode + ':fail' ? t('copyFail') : t(mode))))) : null,
         card.lead ? h('p', { className: 'dr-lead' }, rich(card.lead, 'lead')) : null,
+        card.risks.length ? h('aside', { className: 'dr-risks' },
+          h('strong', null, '⚠ ' + t('risks')),
+          card.risks.map((risk, i) => h('div', { key: i }, rich(risk, 'risk' + i)))) : null,
         body,
-        card.details.length ? h('details', { className: 'dr-details' },
+        card.details.map((d, i) => h('details', { key: i, className: 'dr-details' },
           h('summary', null,
             h('span', { className: 'dr-chevron' }, '▸'),
-            h('span', null, `${t('details')} (${card.details.length})`)),
-          card.details.map((d, i) => h('div', { key: i, className: 'dr-detail-block' },
-            d.title ? h('div', { className: 'dr-detail-title' }, rich(d.title, `dt${i}`)) : null,
-            h(PlainBody, { text: d.body })))) : null,
+            h('span', null, rich(d.title || `${t('details')} ${i + 1}`, `dt${i}`))),
+          h('div', { className: 'dr-detail-block' }, h(PlainBody, { text: d.body })))),
         card.followups.length ? h('div', { className: 'dr-followups' },
           h('span', { className: 'dr-followup-label' }, t('followup.label')),
           card.followups.map((q, i) => h('button', {

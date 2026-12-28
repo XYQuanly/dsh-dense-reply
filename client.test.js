@@ -133,3 +133,34 @@ test('/dense auto saves the selection and updates the live prompt', async () => 
   assert.match(section.text(), /当前档位：自动/)
   assert.match(section.text(), /chart/)
 })
+
+for (const kind of ['result', 'diagnosis', 'decision']) {
+  test(kind + ' keeps risks visible, separates details and preserves multiline copies', async () => {
+    const card = render({ kind, title: 'Status', items: [{ label: 'Errors', value: 0 }],
+      risks: ['not verified'], details: [{title:'Logs',body:'first\nsecond'}, {title:'Ref',body:'file.txt'}] })
+    assert.equal(card.nodes.filter(n => n.type === 'details').length, 2)
+    assert.match(JSON.stringify(card.nodes.find(n => n.type === 'aside')), /not verified/)
+    for (const mode of ['brief', 'full']) {
+      await card.nodes.find(n => n.props?.['data-copy'] === mode).props.onClick()
+      assert.match(card.copied, /Errors: 0/)
+      assert.match(card.copied, /not verified/)
+      assert.equal(card.copied.includes('first\nsecond'), mode === 'full')
+      assert.equal(card.copied.includes('file.txt'), mode === 'full')
+    }
+  })
+}
+test('malformed task rows, risks or detail fields fall back to the original text', () => {
+  for (const extra of [{risks:[{warning:'important'}]}, {items:[{unexpected:'important'}]},
+    {details:{title:'important'}}, {details:[{body:{text:'important'}}]}]) {
+    const code = JSON.stringify({kind:'result',items:['ok'],...extra})
+    assert.ok(render(code).text.includes(code))
+  }
+})
+
+test('legacy warning details are promoted without hiding normal evidence', async () => {
+  const card = render({ items:['ok'], details:[{title:'未验证事项',body:'Android'}, {title:'证据',body:'log'}] })
+  assert.equal(card.nodes.filter(n => n.type === 'details').length, 1)
+  await card.click('dr-iconbtn')
+  assert.match(card.copied, /Android/)
+  assert.doesNotMatch(card.copied, /log/)
+})
