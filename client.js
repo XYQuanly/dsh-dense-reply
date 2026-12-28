@@ -235,19 +235,29 @@ window.__ModuleLoader__.load({
       let raw = String(code || '').trim()
       if (!raw) return { ok: false }
       raw = raw.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim()
-      // Strip trailing commas before } or ] — the #1 model JSON slip.
-      const tolerant = raw.replace(/,\s*([}\]])/g, '$1')
-      for (const candidate of [raw, tolerant]) {
+      let obj
+      try {
+        obj = JSON.parse(raw)
+      } catch {
+        // Skip complete quoted strings, including escaped quotes.
+        if (!/,\s*[}\]]/.test(raw)) return { ok: false }
+        const repaired = raw.replace(/"(?:[^"\\]|\\.)*"|,(?=\s*[}\]])/g, token => token === ',' ? '' : token)
+        if (repaired === raw) return { ok: false }
+        try { obj = JSON.parse(repaired) } catch { return { ok: false } }
+      }
+      if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
         try {
-          const obj = JSON.parse(candidate)
-          if (obj && typeof obj === 'object' && !Array.isArray(obj)) return { ok: true, data: normalizeCard(obj) }
-        } catch { /* try next candidate */ }
+          const data = normalizeCard(obj)
+          if (data.kind === 'compare') data.table = comparison(data)
+          if (data.items.length || data.lead || data.details.length) return { ok: true, data }
+        } catch { /* Keep the original block visible for unsupported values. */ }
       }
       return { ok: false }
     }
 
     function normalizeCard(obj) {
       const kindAliases = {
+        __proto__: null,
         summary: 'summary', kv: 'kv', points: 'summary', verdict: 'summary',
         compare: 'compare', comparison: 'compare', table: 'compare',
         metrics: 'metrics', metric: 'metrics', kpi: 'metrics',
@@ -259,8 +269,9 @@ window.__ModuleLoader__.load({
       let items = arr(obj.items)
       if (!items.length && Array.isArray(obj.rows)) items = obj.rows
       if (!items.length && Array.isArray(obj.points)) items = obj.points
+      items = items.filter(it => it != null)
       if (!rawKind) {
-        if (obj.columns || items.some((it) => Array.isArray(it?.cells))) rawKind = 'compare'
+        if (obj.columns || obj.headers || items.some((it) => Array.isArray(it?.cells))) rawKind = 'compare'
         else if (items.some((it) => it && typeof it === 'object' && it.ratio !== undefined)) rawKind = 'metrics'
         else if (Array.isArray(obj.pros) || Array.isArray(obj.cons)) rawKind = 'proscons'
         else rawKind = 'summary'
@@ -282,7 +293,7 @@ window.__ModuleLoader__.load({
           ? { title: `${i + 1}`, body: d }
           : { title: String(d?.title ?? `详情 ${i + 1}`), body: String(d?.body ?? d?.content ?? '') })
           .filter((d) => d.body.trim()),
-        followups: arr(obj.followups).map(String).filter(Boolean).slice(0, 4),
+        followups: arr(obj.followups).filter(q => typeof q === 'string' && q.trim()).slice(0, 3),
       }
     }
 
@@ -306,31 +317,45 @@ window.__ModuleLoader__.load({
       }))
     }
 
-    function CompareTable({ card, t }) {
-      let columns = card.columns.slice()
-      let maxCells = 0
-      const rows = card.items.map((it) => {
-        if (Array.isArray(it)) {
-          maxCells = Math.max(maxCells, it.length)
-          return { name: '', cells: it.map(String), best: false }
-        }
-        if (it && typeof it === 'object') {
-          let cells = Array.isArray(it.cells) ? it.cells.map(String) : null
-          if (!cells) {
-            const keys = Object.keys(it).filter((k) => !['name', 'label', 'option', 'best', 'recommended', 'tone'].includes(k))
-            if (!columns.length) columns = keys
-            cells = (columns.length ? columns : keys).map((c) => String(it[c] ?? '—'))
-          }
-          maxCells = Math.max(maxCells, cells.length)
-          return {
-            name: String(it.name ?? it.label ?? it.option ?? ''),
-            cells,
-            best: Boolean(it.best || it.recommended),
+    function comparison(card) {
+      const columns = card.columns.slice()
+      const reserved = new Set(['name', 'label', 'option', 'best', 'recommended', 'tone', 'cells'])
+      const keys = new Set(columns)
+      let width = 0
+      for (const item of card.items) {
+        const cells = Array.isArray(item) ? item : item.cells
+        if (Array.isArray(cells)) width = Math.max(width, cells.length)
+        else if (typeof item === 'object') {
+          for (const key of Object.keys(item)) {
+            if (!reserved.has(key) && !keys.has(key)) {
+              keys.add(key)
+              columns.push(key)
+            }
           }
         }
-        return { name: String(it), cells: [], best: false }
+      }
+      // Sparse object rows can expand into a quadratic number of DOM nodes.
+      if (card.items.length * Math.max(width, columns.length, 1) > 10000) {
+        throw new RangeError('comparison too large')
+      }
+      while (columns.length < width) columns.push(`维度 ${columns.length + 1}`)
+      const rows = card.items.map((item, i) => {
+        const cells = Array.isArray(item) ? item : item.cells
+        const name = typeof item === 'object' ? item.name ?? item.label ?? item.option : item
+        return {
+          name: String(name ?? '') || `#${i + 1}`,
+          best: item.best === true || item.recommended === true,
+          cells: columns.map((key, j) => {
+            const value = Array.isArray(cells) ? cells[j] : Object.hasOwn(item, key) ? item[key] : null
+            return String(value ?? '—')
+          }),
+        }
       })
-      if (!columns.length && maxCells > 0) columns = Array.from({ length: maxCells }, (_, i) => `维度 ${i + 1}`)
+      return { columns, rows }
+    }
+
+    function CompareTable({ card, t }) {
+      const { columns, rows } = card.table
       return h('div', { className: 'dr-table-wrap' },
         h('table', { className: 'dr-table' },
           h('thead', null, h('tr', null,
@@ -422,16 +447,19 @@ window.__ModuleLoader__.load({
       const lines = []
       if (card.title) lines.push(`【${card.title}】`)
       if (card.lead) lines.push(card.lead)
-      if (card.kind === 'compare' && card.columns.length) lines.push('项目 | ' + card.columns.join(' | '))
-      for (const it of card.items) {
-        if (it && typeof it === 'object') {
-          if (Array.isArray(it)) lines.push(it.join(' | '))
-          else if (it.cells) lines.push(`${it.name || ''}: ${it.cells.join(' | ')}`)
-          else if (card.kind === 'metrics') lines.push(`${it.label ?? ''}: ${pickField(it, ['value'], '')}${it.unit ? it.unit : ''}${it.delta ? ` (${it.delta})` : ''}`)
-          else if (card.kind === 'steps' || card.kind === 'flow') lines.push(`${it.title || it.label || ''}${it.meta ? ` [${it.meta}]` : ''}${it.detail ? ` — ${it.detail}` : ''}`)
-          else if (card.kind === 'proscons') lines.push(`${it.side === 'con' ? '缺点' : '优点'}: ${it.text || it.value || ''}`)
-          else lines.push(`${it.label || it.title || ''}: ${pickField(it, ['value', 'text'], '')}${it.note ? `（${it.note}）` : ''}`)
-        } else lines.push(String(it))
+      if (card.kind === 'compare') {
+        const { columns, rows } = card.table
+        lines.push(['项目', ...columns].join(' | '))
+        for (const row of rows) lines.push([row.name + (row.best ? ' ★' : ''), ...row.cells].join(' | '))
+      } else {
+        for (const it of card.items) {
+          if (it && typeof it === 'object') {
+            if (card.kind === 'metrics') lines.push(`${it.label ?? ''}: ${pickField(it, ['value'], '')}${it.unit ? it.unit : ''}${it.delta ? ` (${it.delta})` : ''}`)
+            else if (card.kind === 'steps' || card.kind === 'flow') lines.push(`${it.title || it.label || ''}${it.meta ? ` [${it.meta}]` : ''}${it.detail ? ` — ${it.detail}` : ''}`)
+            else if (card.kind === 'proscons') lines.push(`${it.side === 'con' ? '缺点' : '优点'}: ${it.text || it.value || ''}`)
+            else lines.push(`${it.label || it.title || ''}: ${pickField(it, ['value', 'text'], '')}${it.note ? `（${it.note}）` : ''}`)
+          } else lines.push(String(it))
+        }
       }
       for (const d of card.details) lines.push(`- ${d.title}: ${d.body.replace(/\s+/g, ' ')}`)
       return lines.join('\n')
@@ -446,9 +474,13 @@ window.__ModuleLoader__.load({
     function DenseCard(props) {
       const t = makeT(props.localeId)
       const [copyState, setCopyState] = useState('idle')
-      const [pendingIdx, setPendingIdx] = useState(-1)
-      const timerRef = useRef(null)
-      useEffect(() => () => { if (timerRef.current) clearTimeout(timerRef.current) }, [])
+      const [followup, setFollowup] = useState(null)
+      const copyTimer = useRef(null)
+      const followTimer = useRef(null)
+      useEffect(() => () => {
+        clearTimeout(copyTimer.current)
+        clearTimeout(followTimer.current)
+      }, [])
       const parsed = useMemo(() => parseCard(props.code), [props.code])
 
       if (!parsed.ok) {
@@ -476,21 +508,30 @@ window.__ModuleLoader__.load({
         default: body = h(SummaryList, { items: card.items })
       }
 
-      const handleFollowup = (q, i) => {
-        if (pendingIdx !== -1) return
-        setPendingIdx(i)
-        timerRef.current = setTimeout(() => setPendingIdx(-1), 1500)
+      const handleFollowup = async (q, i) => {
+        if (followup) return
+        setFollowup({ i, label: '…' })
         const actions = props.inputActions
-        if (!actions) {
-          if (navigator.clipboard?.writeText) navigator.clipboard.writeText(q).catch(() => {})
-          return
-        }
+        let label
         try {
-          const span = typeof actions.captureInsertion === 'function' ? actions.captureInsertion() : null
-          const ok = span && typeof actions.insertText === 'function' ? actions.insertText(q, span) : true
-          if (!ok) actions.setDraft(q)
-          // Insert into composer draft ONLY — never auto-submit. The user reviews and hits Enter.
-        } catch { try { actions.setDraft(q) } catch { /* ignore */ } }
+          const span = actions?.captureInsertion?.()
+          if (actions?.captureInsertion && (span == null || !actions.insertText)) {
+            throw new Error('insertion unavailable')
+          }
+          // A stale insertion range must never cause a full draft replacement.
+          const ok = span != null && actions?.insertText
+            ? await actions.insertText(q, span)
+            : await actions.setDraft(q)
+          if (ok === false) throw new Error('draft rejected')
+          label = '✓ ' + t('draftFilled')
+        } catch {
+          try {
+            await navigator.clipboard.writeText(q)
+            label = t('copied')
+          } catch { label = t('copyFail') }
+        }
+        setFollowup({ i, label })
+        followTimer.current = setTimeout(() => setFollowup(null), 1500)
       }
 
       return h('section', { className: 'dr-card', 'data-dense-kind': card.kind },
@@ -506,7 +547,8 @@ window.__ModuleLoader__.load({
                   await navigator.clipboard.writeText(cardToPlainText(card))
                   setCopyState('ok')
                 } catch { setCopyState('fail') }
-                timerRef.current = setTimeout(() => setCopyState('idle'), 1500)
+                clearTimeout(copyTimer.current)
+                copyTimer.current = setTimeout(() => setCopyState('idle'), 1500)
               },
             }, copyState === 'ok' ? t('copied') : copyState === 'fail' ? t('copyFail') : t('copy')))) : null,
         card.lead ? h('p', { className: 'dr-lead' }, rich(card.lead, 'lead')) : null,
@@ -522,10 +564,10 @@ window.__ModuleLoader__.load({
           h('span', { className: 'dr-followup-label' }, t('followup.label')),
           card.followups.map((q, i) => h('button', {
             key: i, type: 'button', className: 'dr-chip',
-            disabled: pendingIdx !== -1,
+            disabled: !!followup,
             title: t('draftFilledHint'),
             onClick: () => handleFollowup(q, i),
-          }, (pendingIdx === i ? `✓ ${t('draftFilled')}` : q + ' ↙')))) : null)
+          }, (followup?.i === i ? followup.label : q + ' ↙')))) : null)
     }
 
     function makeDensityDock(form, localeService) {
@@ -562,11 +604,11 @@ window.__ModuleLoader__.load({
             { op: 'set', path: ['level'], value: targetLevel },
             { op: 'set', path: ['enabled'], value: targetEnabled },
           ]
-          const run = typeof form.mutate === 'function'
-            ? form.mutate(ops)
-            : Promise.resolve(form.set('level', targetLevel)).then(() => form.set('enabled', targetEnabled))
-
-          Promise.resolve(run)
+          Promise.resolve().then(async () => {
+            if (typeof form.mutate === 'function') return form.mutate(ops)
+            if (await form.set('level', targetLevel) === false) return false
+            return form.set('enabled', targetEnabled)
+          })
             .then((ok) => {
               if (seq !== seqRef.current) return
               if (ok === false) setErrorMsg(t('dock.saveFail'))

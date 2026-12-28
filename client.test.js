@@ -1,0 +1,103 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import vm from 'node:vm'
+import { apply } from './index.js'
+
+// Exercise the registered fence through a minimal synchronous DSH/React adapter.
+function render(data, inputActions, streaming = false) {
+  let fence, copied
+  const react = {
+    createElement(type, props, ...children) {
+      return typeof type === 'function' ? type(props) : { type, props, children }
+    },
+    useState: x => [x, () => {}], useRef: current => ({ current }),
+    useEffect() {}, useMemo: fn => fn(), useSyncExternalStore: (_, get) => get(),
+  }
+  const loader = { load({ factory }) {
+    factory(() => react).apply({
+      effect() {}, configForms: { get() {} },
+      slots: { inject: (_, fn) => fn(), register(options, component) {
+        if (options.key === 'dense') fence = component
+      } },
+    })
+  } }
+  vm.runInNewContext(readFileSync(new URL('./client.js', import.meta.url), 'utf8'), {
+    window: { __ModuleLoader__: loader }, setTimeout() {}, clearTimeout() {},
+    navigator: { clipboard: { async writeText(value) { copied = value } } },
+  })
+  const code = typeof data === 'string' ? data : JSON.stringify(data)
+  const root = fence({ code, inputActions, streaming })
+  const nodes = []
+  function walk(node) {
+    if (Array.isArray(node)) return node.map(walk).join('')
+    if (!node?.children) return String(node ?? '')
+    nodes.push(node)
+    return walk(node.children)
+  }
+  return { text: walk(root), get copied() { return copied },
+    click: cls => nodes.find(n => n.props?.className === cls).props.onClick() }
+}
+
+test('compare keeps later keys and aligns copied rows', async () => {
+  const card = render({ kind: 'compare', items: [{ name: 'A', cost: 0 }, { name: 'B', fast: false }] })
+  assert.match(card.text, /fast/)
+  await card.click('dr-iconbtn')
+  assert.match(card.copied, /cost \| fast\nA \| 0 \| —\nB \| — \| false/)
+})
+test('short headers do not truncate positional cells', async () => {
+  const card = render({ columns: ['x'], rows: [[1, 2], { name: 'B', cells: [3] }] })
+  assert.match(card.text, /2/)
+  await card.click('dr-iconbtn')
+  assert.match(card.copied, /1 \| 2\nB \| 3 \| —/)
+})
+test('trailing comma recovery preserves punctuation inside strings', () => {
+  assert.ok(render('{"items":["a,}b,]c",],}').text.includes('a,}b,]c'))
+})
+test('unusable input stays readable, incomplete streaming shows placeholder', () => {
+  assert.match(render('{"unknown":"keep me"}').text, /keep me/)
+  assert.match(render('{', null, true).text, /正在生成/)
+})
+test('followup works with draft-only actions and never submits', async () => {
+  let draft
+  await render({ items: ['x'], followups: ['why'] }, {
+    setDraft(q) { draft = q }, submit() { assert.fail() },
+  }).click('dr-chip')
+  assert.equal(draft, 'why')
+})
+test('live prompt honors config changes and off', () => {
+  let section
+  const config = { level: 'balanced', customInstruction: 'XYZ' }
+  apply({ inject([name], fn) {
+    if (name === 'systemPrompt') fn({ effect: f => f(), systemPrompt: { section(s) { section = s } } })
+  } }, config)
+  assert.match(section.text(), /XYZ/)
+  config.enabled = false
+  assert.equal(section.text(), '')
+})
+test('stale insertion preserves the draft and copies the suggestion', async () => {
+  let draft = 'existing'
+  const card = render({ items: ['x'], followups: ['why'] }, {
+    captureInsertion: () => ({}), insertText: async () => false,
+    setDraft(q) { draft = q },
+  })
+  await card.click('dr-chip')
+  assert.equal(draft, 'existing')
+  assert.equal(card.copied, 'why')
+})
+test('sparse table falls back to source before allocating a large grid', () => {
+  const items = Array.from({ length: 101 }, (_, i) => ({ ['col' + i]: i }))
+  assert.match(render({ kind: 'compare', items }).text, /"col100":100/)
+})
+for (const [kind, item] of Object.entries({
+  summary: { label: 'key', value: 'sample' }, kv: { value: 'sample' },
+  metrics: { value: 'sample', ratio: 0.5 }, steps: { title: 'sample' },
+  flow: { title: 'sample' }, proscons: { side: 'con', text: 'sample' },
+})) {
+  test(kind + ' renders and copies', async () => {
+    const card = render({ kind, items: [null, item] })
+    assert.match(card.text, /sample/)
+    await card.click('dr-iconbtn')
+    assert.match(card.copied, /sample/)
+  })
+}
