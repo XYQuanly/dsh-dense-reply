@@ -35,7 +35,7 @@ function render(data, inputActions, streaming = false) {
     nodes.push(node)
     return walk(node.children)
   }
-  return { text: walk(root), get copied() { return copied },
+  return { nodes, text: walk(root), get copied() { return copied },
     click: cls => nodes.find(n => n.props?.className === cls).props.onClick() }
 }
 
@@ -101,3 +101,35 @@ for (const [kind, item] of Object.entries({
     assert.match(card.copied, /sample/)
   })
 }
+
+test('chart aligns mixed signs to zero and copies units', async () => {
+  const card = render({ kind: 'chart', unit: '%', items: [
+    { label: 'up', value: 30 }, { label: 'down', value: -10 }, { label: 'flat', value: 0 },
+  ] })
+  const bars = card.nodes.filter(n => n.props?.className === 'dr-fill')
+  assert.deepEqual(bars.map(({ props: { style } }) => [parseFloat(style.left).toFixed(), parseFloat(style.width).toFixed()]),
+    [['25','75'], ['0','25'], ['25','0']])
+  await card.click('dr-iconbtn')
+  assert.equal(card.copied, 'up: 30%\ndown: -10%\nflat: 0%')
+})
+test('all-zero chart and invalid chart data', () => {
+  const chart = value => render({ kind: 'chart', items: [{ label: 'x', value }] })
+  assert.equal(chart(0).nodes.find(n => n.props?.className === 'dr-fill').props.style.width, '0%')
+  assert.match(chart('unknown').text, /"unknown"/)
+})
+test('/dense auto saves the selection and updates the live prompt', async () => {
+  let command, section
+  const config = { enabled: false, customInstruction: 'keep' }
+  apply({
+    fiber: { entry: {} },
+    get: () => ({ edit: (_, fn) => Object.assign(config, fn(config)) }),
+    inject([name], fn) {
+      if (name !== 'settings') fn({ effect: f => f(),
+        commands: { register(c) { command = c } }, systemPrompt: { section(s) { section = s } } })
+    },
+  }, config)
+  assert.equal((await command.handler({ rawInput: 'auto' })).kind, 'success')
+  assert.deepEqual(config, { enabled: true, level: 'auto', customInstruction: 'keep' })
+  assert.match(section.text(), /当前档位：自动/)
+  assert.match(section.text(), /chart/)
+})

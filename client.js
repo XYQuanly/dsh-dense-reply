@@ -7,6 +7,7 @@ window.__ModuleLoader__.load({
 
     const DICTS = {
       zh: {
+        'tag.chart': '数据对比', 'level.auto': '自动', 'theme': '卡片主题', 'system': '跟随', 'paper': '纸白', 'ink': '墨夜',
         'tag.summary': '要点速览', 'tag.kv': '要点', 'tag.compare': '方案对比', 'tag.metrics': '核心指标',
         'tag.steps': '执行步骤', 'tag.flow': '流程', 'tag.proscons': '利弊分析',
         'details': '详细依据与推导', 'best': '推荐', 'pro': '优势 / 收益', 'con': '代价 / 风险',
@@ -18,6 +19,7 @@ window.__ModuleLoader__.load({
         'followup.label': '追问：', 'draftFilled': '已填入输入框', 'draftFilledHint': '填入输入框，确认后发送',
       },
       en: {
+        'tag.chart': 'Bar chart', 'level.auto': 'Auto', 'theme': 'Card theme', 'system': 'System', 'paper': 'Paper', 'ink': 'Ink',
         'tag.summary': 'Key takeaways', 'tag.kv': 'Key points', 'tag.compare': 'Comparison', 'tag.metrics': 'Metrics',
         'tag.steps': 'Steps', 'tag.flow': 'Flow', 'tag.proscons': 'Pros & cons',
         'details': 'Evidence & details', 'best': 'Best', 'pro': 'Pros', 'con': 'Cons',
@@ -44,12 +46,30 @@ window.__ModuleLoader__.load({
       bad: 'var(--dsw-alias-state-error-primary, #e08a8a)',
       info: 'var(--dsw-alias-label-secondary, #a69e91)',
     }
-    function toneColor(tone) { return TONE_COLORS[tone] || null }
+    function toneColor(tone) { return Object.hasOwn(TONE_COLORS, tone) ? TONE_COLORS[tone] : null }
 
-    // Warm dark overrides scoped to our own root class: warm-tinted text & surfaces
-    // reduce glare on dark backgrounds while keeping the host's dark palette intact.
+    const themeKey = 'dsh-dense-reply.theme'
+    const themes = ['system', 'paper', 'ink']
+    const listeners = new Set()
+    let theme = 'system'
+    try {
+      const saved = window.localStorage.getItem(themeKey)
+      if (themes.includes(saved)) theme = saved
+    } catch { /* Storage may be unavailable in an embedded view. */ }
+    function chooseTheme(value) {
+      theme = value
+      try { window.localStorage.setItem(themeKey, value) } catch { /* session only */ }
+      listeners.forEach(fn => fn())
+    }
+    function subscribeTheme(fn) {
+      listeners.add(fn)
+      return () => listeners.delete(fn)
+    }
+    const useTheme = () => useSyncExternalStore(subscribeTheme, () => theme)
+
     const CSS_TEXT = `
-.dr-card, .dr-dock {
+.dr-card, .dr-dock, .dr-skeleton {
+  --dr-brand: #488e89;
   --dr-surface: var(--dsw-alias-bg-layer-1, #1d1a17);
   --dr-surface-sub: var(--dsw-alias-bg-layer-2, #27231f);
   --dr-text: var(--dsw-alias-label-primary, #e8dfd0);
@@ -57,7 +77,10 @@ window.__ModuleLoader__.load({
   --dr-border: var(--dsw-alias-border-l1, rgba(232,223,208,.11));
 }
 .dr-card {
-  margin: 8px 0; padding: 10px 12px; border-radius: 10px;
+  container-type: inline-size; box-sizing: border-box; min-width: 0;
+  margin: 10px 0; padding: 14px 16px; border-radius: 14px;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 2px 6px #00000008;
   border: 1px solid var(--dr-border);
   background: var(--dr-surface); color: var(--dr-text);
   font-size: 13px; line-height: 1.5; max-width: 100%;
@@ -79,7 +102,7 @@ window.__ModuleLoader__.load({
   background: transparent; color: var(--dr-muted); min-height: 24px;
 }
 .dr-iconbtn:hover { color: var(--dr-text); background: var(--dr-surface-sub); }
-.dr-lead {
+.dr-card .dr-lead {
   font-size: 13.5px; font-weight: 600; line-height: 1.45; margin: 0 0 8px;
   color: var(--dr-text);
 }
@@ -117,7 +140,7 @@ window.__ModuleLoader__.load({
   border: 1px solid var(--dsw-alias-state-success-primary, #8fbf9f); color: var(--dr-text);
 }
 
-.dr-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 6px; }
+.dr-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 144px), 1fr)); gap: 6px; }
 .dr-metric {
   padding: 7px 10px; border-radius: 8px;
   background: var(--dr-surface-sub); border: 1px solid var(--dr-border);
@@ -158,7 +181,7 @@ window.__ModuleLoader__.load({
 }
 .dr-flow-arrow { align-self: center; color: var(--dr-muted); font-weight: 700; font-size: 12px; }
 
-.dr-pc { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 8px; }
+.dr-pc { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 8px; }
 .dr-pc-col { border-radius: 8px; padding: 8px 10px; background: var(--dr-surface-sub); border: 1px solid var(--dr-border); }
 .dr-pc-head { font-size: 12px; font-weight: 650; color: var(--dr-text); margin-bottom: 4px; display: flex; align-items: center; gap: 6px; }
 .dr-pc-dot { width: 7px; height: 7px; border-radius: 50%; }
@@ -174,7 +197,7 @@ window.__ModuleLoader__.load({
 .dr-details > summary:hover { color: var(--dr-text); }
 .dr-chevron { transition: transform .15s ease; display: inline-block; font-size: 10px; }
 .dr-details[open] .dr-chevron { transform: rotate(90deg); }
-.dr-detail-block { margin-top: 6px; padding: 7px 10px; border-radius: 7px; background: var(--dsw-alias-bg-base, rgba(0,0,0,.2)); border: 1px solid var(--dr-border); }
+.dr-detail-block { margin-top: 6px; padding: 7px 10px; border-radius: 7px; background: var(--dr-surface-sub); border: 1px solid var(--dr-border); }
 .dr-detail-title { font-size: 12px; font-weight: 650; color: var(--dr-text); margin-bottom: 3px; }
 .dr-detail-body { font-size: 12px; color: var(--dr-text); white-space: pre-wrap; line-height: 1.55; overflow-wrap: anywhere; }
 
@@ -182,10 +205,10 @@ window.__ModuleLoader__.load({
 .dr-followup-label { font-size: 11px; color: var(--dr-muted); }
 .dr-chip {
   font-size: 12px; padding: 3px 10px; border-radius: 999px; cursor: pointer;
-  border: 1px solid var(--dsw-alias-border-l2, rgba(232,223,208,.2));
+  border: 1px solid var(--dr-border);
   background: transparent; color: var(--dr-text); min-height: 26px;
 }
-.dr-chip:hover:not(:disabled) { background: var(--dr-surface-sub); border-color: var(--dsw-alias-label-secondary); }
+.dr-chip:hover:not(:disabled) { background: var(--dr-surface-sub); border-color: var(--dr-muted); }
 .dr-chip:disabled { opacity: .6; cursor: default; }
 
 .dr-skeleton {
@@ -196,10 +219,10 @@ window.__ModuleLoader__.load({
 .dr-dot-pulse { width: 6px; height: 6px; border-radius: 50%; background: var(--dr-muted); animation: drpulse 1s infinite; }
 @keyframes drpulse { 0%,100% { opacity: .35; } 50% { opacity: 1; } }
 
-.dr-dock-wrap { display: flex; flex-direction: column; align-items: center; width: fit-content; margin: 2px auto 0; }
+.dr-dock-wrap { display: flex; flex-direction: column; align-items: center; width: fit-content; max-width: 100%; margin: 2px auto 0; }
 .dr-dock {
-  display: flex; align-items: center; gap: 2px;
-  padding: 2px 4px 2px 10px; border-radius: 999px;
+  display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 2px; box-sizing: border-box; max-width: 100%;
+  padding: 4px 6px; border-radius: 16px;
   background: var(--dr-surface); border: 1px solid var(--dr-border);
   font-size: 11.5px; color: var(--dr-muted);
 }
@@ -207,7 +230,7 @@ window.__ModuleLoader__.load({
 .dr-dock-btn {
   font-size: inherit; line-height: 1.4; padding: 3px 10px; min-height: 26px; border-radius: 999px;
   border: 1px solid transparent; background: transparent; color: var(--dr-muted);
-  cursor: pointer; transition: background .12s ease, color .12s ease;
+  cursor: pointer;
 }
 .dr-dock-btn:hover:not(:disabled) { color: var(--dr-text); background: var(--dr-surface-sub); }
 .dr-dock-btn:disabled { cursor: default; opacity: .55; }
@@ -216,6 +239,45 @@ window.__ModuleLoader__.load({
   border-color: var(--dsw-alias-border-l2, rgba(232,223,208,.25));
 }
 .dr-dock-note { font-size: 11px; color: var(--dsw-alias-state-error-primary, #e08a8a); margin-top: 3px; }
+[data-dr-theme="paper"] {
+  --dr-surface: #fffefa; --dr-surface-sub: #f3f4ef; --dr-text: #192d30;
+  --dr-muted: #526563; --dr-border: #dce4de; --dr-brand: #087e77; color-scheme: light;
+}
+[data-dr-theme="ink"] {
+  --dr-surface: #151c28; --dr-surface-sub: #202b3b; --dr-text: #edf4fd;
+  --dr-muted: #b0c0d6; --dr-border: #334054; --dr-brand: #64cbbf; color-scheme: dark;
+}
+.dr-card .dr-tag, .dr-dock .dr-active {
+  background: color-mix(in srgb, var(--dr-brand) 14%, var(--dr-surface));
+  color: var(--dr-text); border-color: color-mix(in srgb, var(--dr-brand) 32%, var(--dr-border));
+}
+.dr-theme {
+  font: inherit; color: var(--dr-text); background: var(--dr-surface-sub);
+  border: 1px solid var(--dr-border); padding: 4px; border-radius: 10px; cursor: pointer;
+}
+.dr-head { margin-bottom: 10px; }
+.dr-title { flex: 1 1 8em; font-size: 15px; }
+.dr-card :focus-visible, .dr-dock :focus-visible { outline: 2px solid var(--dr-brand); outline-offset: 2px; }
+.dr-card .dr-chip, .dr-card .dr-iconbtn { min-height: 28px; max-width: 100%; white-space: normal; }
+.dr-chart { display: grid; grid-template-columns: fit-content(32%) minmax(0,1fr) fit-content(32%); gap: 10px 12px; align-items: center; padding: 4px 0; }
+.dr-chart-label { color: var(--dr-muted); }
+.dr-chart-value { text-align: right; font-weight: 650; }
+.dr-track { position: relative; height: 12px; background: var(--dr-surface-sub); border-radius: 4px; }
+.dr-fill { position: absolute; inset-block: 0; border-radius: 3px; background: var(--dr-accent, var(--dr-brand)); }
+.dr-axis { position: absolute; top: -3px; bottom: -3px; width: 1px; background: var(--dr-muted); }
+@container (max-width: 410px) {
+  .dr-flow { flex-direction: column; }
+  .dr-flow-node { max-width: none; }
+  .dr-flow-arrow { transform: rotate(90deg); }
+  .dr-chart { gap: 10px 6px; font-size: 12px; }
+  .dr-head .dr-title { order: 3; flex-basis: 100%; }
+  .dr-li-label { flex-shrink: 1; }
+  .dr-table td:first-child { min-width: 6em; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dr-dot-pulse { animation: none; }
+
+}
 `
 
     function rich(text, keyPrefix) {
@@ -248,6 +310,9 @@ window.__ModuleLoader__.load({
       if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
         try {
           const data = normalizeCard(obj)
+          if (data.kind === 'chart' && (!data.items.length || data.items.some(item =>
+            typeof item.label !== 'string' || !item.label.trim() || !Number.isFinite(item.value)
+          ))) return { ok: false }
           if (data.kind === 'compare') data.table = comparison(data)
           if (data.items.length || data.lead || data.details.length) return { ok: true, data }
         } catch { /* Keep the original block visible for unsupported values. */ }
@@ -260,6 +325,7 @@ window.__ModuleLoader__.load({
         __proto__: null,
         summary: 'summary', kv: 'kv', points: 'summary', verdict: 'summary',
         compare: 'compare', comparison: 'compare', table: 'compare',
+        chart: 'chart', bar: 'chart',
         metrics: 'metrics', metric: 'metrics', kpi: 'metrics',
         steps: 'steps', step: 'steps', todo: 'steps',
         flow: 'flow', pipeline: 'flow',
@@ -285,6 +351,7 @@ window.__ModuleLoader__.load({
       }
       return {
         kind,
+        unit: String(obj.unit ?? ''),
         title: obj.title ? String(obj.title) : '',
         lead: obj.lead ? String(obj.lead) : (obj.conclusion ? String(obj.conclusion) : ''),
         columns: arr(obj.columns || obj.headers).map(String),
@@ -368,6 +435,28 @@ window.__ModuleLoader__.load({
             columns.map((_, ci) => h('td', { key: ci }, rich(r.cells[ci] ?? '—', `td${i}-${ci}`))))))))
     }
 
+    function BarChart({ card }) {
+      // Normalize before subtracting so even opposite finite extremes fit.
+      const scale = card.items.reduce((max, it) => Math.max(max, Math.abs(it.value)), 0) || 1
+      const low = card.items.reduce((min, it) => Math.min(min, it.value / scale), 0)
+      const high = card.items.reduce((max, it) => Math.max(max, it.value / scale), 0)
+      const percent = value => 100 * value / (high - low || 1)
+      const zero = percent(-low)
+      return h('div', { className: 'dr-chart' }, card.items.flatMap(({ label, value, tone }, i) => {
+        const size = percent(value / scale)
+        const accent = toneColor(tone) || (value < 0 ? '#cf804f' : 'var(--dr-brand)')
+        return [
+          h('span', { className: 'dr-chart-label', key: 'l' + i }, label),
+          h('div', { className: 'dr-track', key: 't' + i, 'aria-hidden': true },
+            h('div', { className: 'dr-fill', style: {
+              left: Math.min(zero, zero + size) + '%', width: Math.abs(size) + '%', '--dr-accent': accent,
+            } }),
+            h('span', { className: 'dr-axis', style: { left: zero + '%' } })),
+          h('span', { className: 'dr-chart-value', key: 'v' + i }, String(value) + card.unit),
+        ]
+      }))
+    }
+
     function MetricsGrid({ items }) {
       return h('div', { className: 'dr-metrics' }, items.map((it, i) => {
         if (typeof it !== 'object' || it === null) it = { label: '', value: String(it) }
@@ -381,7 +470,7 @@ window.__ModuleLoader__.load({
             it.delta ? h('span', { className: 'dr-delta' }, String(it.delta)) : null),
           h('div', { className: 'dr-metric-label' }, rich(it.label ?? '', `ml${i}`)),
           ratio !== null ? h('div', { className: 'dr-bar' },
-            h('div', { className: 'dr-bar-fill', style: { width: `${ratio * 100}%`, background: accent || 'var(--dsw-alias-label-secondary)' } })) : null)
+            h('div', { className: 'dr-bar-fill', style: { width: `${ratio * 100}%`, background: accent || 'var(--dr-brand)' } })) : null)
       }))
     }
 
@@ -454,7 +543,8 @@ window.__ModuleLoader__.load({
       } else {
         for (const it of card.items) {
           if (it && typeof it === 'object') {
-            if (card.kind === 'metrics') lines.push(`${it.label ?? ''}: ${pickField(it, ['value'], '')}${it.unit ? it.unit : ''}${it.delta ? ` (${it.delta})` : ''}`)
+            if (card.kind === 'chart') lines.push(`${it.label}: ${it.value}${card.unit}`)
+            else if (card.kind === 'metrics') lines.push(`${it.label ?? ''}: ${pickField(it, ['value'], '')}${it.unit ? it.unit : ''}${it.delta ? ` (${it.delta})` : ''}`)
             else if (card.kind === 'steps' || card.kind === 'flow') lines.push(`${it.title || it.label || ''}${it.meta ? ` [${it.meta}]` : ''}${it.detail ? ` — ${it.detail}` : ''}`)
             else if (card.kind === 'proscons') lines.push(`${it.side === 'con' ? '缺点' : '优点'}: ${it.text || it.value || ''}`)
             else lines.push(`${it.label || it.title || ''}: ${pickField(it, ['value', 'text'], '')}${it.note ? `（${it.note}）` : ''}`)
@@ -472,6 +562,7 @@ window.__ModuleLoader__.load({
     }
 
     function DenseCard(props) {
+      const theme = useTheme()
       const t = makeT(props.localeId)
       const [copyState, setCopyState] = useState('idle')
       const [followup, setFollowup] = useState(null)
@@ -485,10 +576,10 @@ window.__ModuleLoader__.load({
 
       if (!parsed.ok) {
         if (props.streaming) {
-          return h('div', { className: 'dr-skeleton' }, h('span', { className: 'dr-dot-pulse' }), t('streaming'))
+          return h('div', { className: 'dr-skeleton', 'data-dr-theme': theme }, h('span', { className: 'dr-dot-pulse' }), t('streaming'))
         }
         // Default OPEN on parse failure so the user never loses information.
-        return h('div', { className: 'dr-card' },
+        return h('div', { className: 'dr-card', 'data-dr-theme': theme },
           h('details', { open: true, className: 'dr-details', style: { borderTop: 'none', marginTop: 0, paddingTop: 0 } },
             h('summary', null, h('span', { className: 'dr-chevron' }, '▸'), t('parseFail')),
             h('div', { className: 'dr-detail-block' },
@@ -501,6 +592,7 @@ window.__ModuleLoader__.load({
       let body = null
       switch (renderKind) {
         case 'compare': body = h(CompareTable, { card, t }); break
+        case 'chart': body = h(BarChart, { card }); break
         case 'metrics': body = h(MetricsGrid, { items: card.items }); break
         case 'steps': body = h(StepsList, { items: card.items }); break
         case 'flow': body = h(FlowChain, { items: card.items }); break
@@ -534,7 +626,7 @@ window.__ModuleLoader__.load({
         followTimer.current = setTimeout(() => setFollowup(null), 1500)
       }
 
-      return h('section', { className: 'dr-card', 'data-dense-kind': card.kind },
+      return h('section', { className: 'dr-card', 'data-dr-theme': theme, 'data-dense-kind': card.kind },
         (card.title || card.kind) ? h('div', { className: 'dr-head' },
           h('span', { className: 'dr-tag' }, t(`tag.${card.kind}`)),
           card.title ? h('span', { className: 'dr-title' }, rich(card.title, 'title')) : null,
@@ -621,7 +713,9 @@ window.__ModuleLoader__.load({
             })
         }
 
+        const theme = useTheme()
         const options = [
+          ['auto', t('level.auto')],
           ['compact', t('level.compact')],
           ['balanced', t('level.balanced')],
           ['visual', t('level.visual')],
@@ -630,7 +724,7 @@ window.__ModuleLoader__.load({
         const note = !loading && !writable ? t('dock.readonly') : errorMsg
         return h('div', { className: 'dr-dock-wrap' },
           h('div', {
-            className: 'dr-dock',
+            className: 'dr-dock', 'data-dr-theme': theme,
             title: loading ? t('dock.unavailable') : t('dock.hint'),
           },
           h('span', { className: 'dr-dock-label' }, `⚡ ${t('dock.title')}`),
@@ -640,7 +734,11 @@ window.__ModuleLoader__.load({
             'aria-pressed': effective === key && !loading ? 'true' : 'false',
             disabled: loading || !writable,
             onClick: () => choose(key),
-          }, label))),
+          }, label)),
+          h('select', {
+            className: 'dr-theme', value: theme, title: t('theme'), 'aria-label': t('theme'),
+            onChange: e => chooseTheme(e.target.value),
+          }, themes.map(key => h('option', { key, value: key }, t(key))))),
           note ? h('div', { className: 'dr-dock-note', role: 'alert' }, note) : null)
       }
       return DensityDock

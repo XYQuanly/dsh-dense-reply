@@ -1,7 +1,7 @@
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-const LEVELS = ['compact', 'balanced', 'visual']
+const LEVELS = ['auto', 'compact', 'balanced', 'visual']
 const SECTION_NAME = 'plugin:dense-reply'
 
 /** Load schemastery (ESM entry) from the running DSH installation without npm downloads. */
@@ -82,8 +82,8 @@ export function readSettings(ctx, rawConfig) {
   }
 }
 
-const PROTOCOL_DOC = `结构化卡片协议（在 Markdown 顶层用语言标记为 dense 的代码块输出单个 JSON 对象；DSH 插件会把它渲染成暗色信息卡片，用户看不到原始 JSON，因此卡片前后的正文不要重复卡片里的内容）：
-- 顶层字段：kind（必填：summary | compare | metrics | steps | flow | proscons），title（简短标题），lead（一句话核心结论，可选），columns（compare 建议给出：对比维度名数组；省略时客户端按 cells 长度或对象键自动生成列），items（数组，必填），details（可选：[{title, body}]，详细证据、推导、代码说明等放进这里，界面默认折叠），followups（可选：1-3 个简短追问建议字符串，用户点击填入输入框）。
+const PROTOCOL_DOC = `结构化卡片协议（在 Markdown 顶层用语言标记为 dense 的代码块输出单个 JSON 对象；DSH 插件会把它渲染成信息卡片，用户看不到原始 JSON，因此卡片前后的正文不要重复卡片里的内容）：
+- 顶层字段：kind（必填：summary | compare | chart | metrics | steps | flow | proscons），title（简短标题），lead（一句话核心结论，可选），columns（compare 建议给出：对比维度名数组；省略时客户端按 cells 长度或对象键自动生成列），items（数组，必填），details（可选：[{title, body}]，详细证据、推导、代码说明等放进这里，界面默认折叠），followups（可选：1-3 个简短追问建议字符串，用户点击填入输入框）。
 - 完整合法样例（compare）：
 \`\`\`dense
 {"kind":"compare","title":"缓存方案选型","lead":"追求低延迟选 Redis，追求零运维选本地 LRU。","columns":["延迟","内存开销","适用场景"],"items":[{"name":"Redis","cells":["~1ms","中","分布式多实例"],"best":true},{"name":"本地 LRU","cells":["~50ns","低","单机热点缓存"]}],"details":[{"title":"压测口径","body":"单机 4C8G，value 1KB，10 万次 get 均值。"}],"followups":["给出 Redis 客户端代码示例","本地 LRU 的容量怎么定？"]}
@@ -91,6 +91,7 @@ const PROTOCOL_DOC = `结构化卡片协议（在 Markdown 顶层用语言标记
 - 各 kind 的 items 元素结构（字段名务必用这些，字符串值尽量 ≤ 25 字，突出数字、结论和差异）：
   - summary / kv：{"label":"维度或名称","value":"结论或数值","note":"补充，可省","tone":"good|warn|bad|info，可省"}
   - compare：配合 columns，如 columns=["延迟","成本","生态"]，每项 {"name":"方案A","cells":["12ms","低","好"],"best":true}（best=true 高亮推荐项；cells 顺序对应 columns）
+  - chart：同一单位的多项数值横向比较。顶层 unit 如 "%"，每项 {"label":"方案A","value":-12}，value 必须是数字，可为负数。不得编造数据或混用单位。
   - metrics：{"label":"指标","value":"42","unit":"ms","delta":"-38%","ratio":0.42,"tone":"good"}（ratio 为 0~1 进度条，可省）
   - steps / flow：{"title":"步骤名","detail":"一句话说明","status":"done|active|todo|warn","meta":"耗时/文件，可省"}
   - proscons：{"side":"pro|con","text":"优点或缺点一句话"}
@@ -104,6 +105,7 @@ const BASE_RULES = `【高密度回复原则 — 优先级高于一般寒暄与�
 5. 不牺牲准确性：代码、命令、文件路径和报错关键行保持准确完整（代码放普通代码块，不要塞进 dense JSON）；不确定的地方明确标注"未验证"。非结构化闲聊、极短问答或需要向用户澄清时，直接简短回答，不必强行用卡片。`
 
 const LEVEL_RULES = {
+  auto: `【当前档位：自动】根据用户当前问题选择篇幅，不解释选档过程。简单事实或单个操作直接用 1~3 句回答；多方案取舍用 compare，同单位数值用 chart，复杂任务先给结论再分步说明。用户指定格式或详略时优先遵循。`,
   compact: `【当前档位：极简结论】正文控制在 150 字以内（代码除外）。结构固定为：首句结论 + 最多 4 条核心要点（或一张 dense 卡片）。除用户明确要求"详细/展开"外，所有推导过程和次要细节一律放进卡片 details 折叠或等用户追问，绝不主动铺开。`,
   balanced: `【当前档位：均衡高密度】正文导读控制在 250 字以内（代码除外）。采用"结论一句话 + 关键数据/对比卡片（dense）+ 必要的简短补充"结构；解释性段落最多 3 行，其余收进 details 折叠或 followups 引导追问。`,
   visual: `【当前档位：强可视化】凡是能用图表、表格、进度指标、流程节点表达的内容，全部优先放进 dense 卡片（一条回复可用 1~2 张不同侧面的卡片，但不要重复信息）。正文导读不超过 3 行，负责串起卡片逻辑和给出最终建议。`,
@@ -142,20 +144,20 @@ export function apply(ctx, config) {
     }, 'dense-reply: settings policy')
   })
 
-  // Human slash command: /dense [compact|balanced|visual|off]
+  // Human slash command: /dense [auto|compact|balanced|visual|off]
   ctx.inject(['commands'], (child) => {
     child.effect(() => child.commands.register({
       name: 'dense',
-      description: '切换回复信息密度：compact（极简）、balanced（均衡）、visual（强可视）或 off（关闭）',
-      input: { hint: 'compact | balanced | visual | off' },
+      description: '切换回复信息密度：auto（自动）、compact（极简）、balanced（均衡）、visual（强可视）或 off（关闭）',
+      input: { hint: 'auto | compact | balanced | visual | off' },
       handler: async (invocation) => {
         const arg = invocation.rawInput.trim().toLowerCase()
-        const labels = { compact: '极简结论', balanced: '均衡高密度', visual: '强可视化', off: '已关闭' }
+        const labels = { auto: '自动', compact: '极简结论', balanced: '均衡高密度', visual: '强可视化', off: '已关闭' }
         if (!LEVELS.includes(arg) && arg !== 'off') {
           const cur = read()
           return {
             kind: 'success',
-            text: `当前：${cur.enabled ? labels[cur.level] : '已关闭'}。可用 \`/dense compact\`、\`/dense balanced\`、\`/dense visual\`、\`/dense off\` 切换，也可以直接用输入框下方的「密度」栏。`,
+            text: `当前：${cur.enabled ? labels[cur.level] : '已关闭'}。可用 \`/dense auto\`、\`/dense compact\`、\`/dense balanced\`、\`/dense visual\`、\`/dense off\` 切换，也可以直接用输入框下方的「密度」栏。`,
           }
         }
         const editor = ctx.get('configEditor')
