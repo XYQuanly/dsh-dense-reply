@@ -67,14 +67,14 @@ export function readSettings(ctx, rawConfig) {
 
 // Keep one stable prefix across turns. DSH keeps prior section revisions in history.
 const CORE = `每轮结合上下文判断主目标，不输出分类。遵循用户指定格式和详略。材料足够时直接回答，包括依据给定资料核查，不调用工具。需要实际执行、外部查证时正常使用工具，按实报结果。风险、失败和未验证项常显。
-按用户语言作答。闲聊自然，其余结论先行，免寒暄与重复。查值只答所问字段和单位，明确要求才计算衍生值。成品直接交付，勿添加未给的原因、日期或承诺。讲解举一例，调研标来源和局限，决策先给推荐与取舍。对比用表，勿重复。`
+按用户语言作答。工具间播报用一句白话讲动作和目的，省略路径和术语。闲聊自然，其余结论先行，免寒暄与重复。查值只答所问字段和单位，明确要求才计算衍生值。成品直接交付，勿添加未给的原因、日期或承诺。讲解举一例，调研标来源和局限，决策先给推荐与取舍。对比用表。`
 
-const ARTICLE = `整篇长文或口播稿解读默认只给一个如下代码块，围栏必须写 dense。区分作者主张与事实，评价论证。短标题，lead一句。按观点分节，每节一句要点，证据入more。time只填原文播放时间码，无则省略。
+const ARTICLE = `整篇长文或口播稿解读默认只给以下 dense 围栏。区分作者主张与事实，评价论证。短标题，lead一句。按观点分节，每节一句要点，证据入more。time只填原文播放时间码，无则省略。
 \`\`\`dense
 {"kind":"article","title":"主旨","lead":"核心判断","items":[{"heading":"观点","time":"mm:ss–mm:ss","points":["短判断"],"more":["依据"]}],"risks":["限制"]}
 \`\`\``
 
-const CARDS = `交付result、诊断diagnosis、决策decision可用单个如下代码块，按需替换kind，围栏必须写 dense。
+const CARDS = `交付result、诊断diagnosis、决策decision可用以下 dense 围栏，替换kind。
 \`\`\`dense
 {"kind":"result","title":"结论","items":[{"label":"事项","value":"结果"}],"risks":["限制"]}
 \`\`\``

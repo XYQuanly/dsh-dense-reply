@@ -15,7 +15,17 @@ window.__ModuleLoader__.load({
         'streaming': '正在生成信息卡片…', 'parseFail': '卡片数据格式异常 · 点击查看原文',
         'source': '复制原文', 'item': '项目', 'dimension': '维度', 'copy': '复制', 'copied': '已复制', 'copyFail': '复制失败',
         'dock.title': '回复密度', 'level.compact': '极简', 'level.balanced': '均衡', 'level.visual': '图表', 'level.off': '关闭',
-        'dock.hint': '关闭会恢复历史正文的原排版，下一轮停止风格注入，历史卡片保留',
+        'tip.auto': '按问题调整详略',
+        'tip.compact': '只看核心要点',
+        'tip.balanced': '兼顾结论与细节',
+        'tip.visual': '优先用图表对比',
+        'tip.off': '关闭增强排版',
+        'tip.density': '切换回复密度',
+        'more': '档位、主题与开关', 'resume': '恢复增强排版', 'disabled': '已关闭',
+        'use.auto': '切换到自动', 'use.balanced': '切换到均衡',
+        'tip.system': '跟随系统外观',
+        'tip.paper': '使用纸白主题',
+        'tip.ink': '使用墨夜主题',
         'dock.unavailable': '配置同步中…', 'dock.readonly': '只读模式，无法切换', 'dock.saveFail': '保存失败，已还原',
         'followup.label': '追问：', 'draftFilled': '已填入输入框', 'draftFilledHint': '填入输入框，确认后发送',
       },
@@ -28,7 +38,17 @@ window.__ModuleLoader__.load({
         'streaming': 'Building card…', 'parseFail': 'Card JSON error · click to view source',
         'source': 'Copy source', 'item': 'Item', 'dimension': 'Dimension', 'copy': 'Copy', 'copied': 'Copied', 'copyFail': 'Copy failed',
         'dock.title': 'Density', 'level.compact': 'Compact', 'level.balanced': 'Balanced', 'level.visual': 'Visual', 'level.off': 'Off',
-        'dock.hint': 'Off restores original prose and stops prompt injection next turn. Existing cards stay.',
+        'tip.auto': 'Adapt detail to the question',
+        'tip.compact': 'Focus on key points',
+        'tip.balanced': 'Balance conclusions and details',
+        'tip.visual': 'Prefer charts for comparisons',
+        'tip.off': 'Turn off enhanced formatting',
+        'tip.density': 'Change reply density',
+        'more': 'Modes, theme and power', 'resume': 'Resume formatting', 'disabled': 'Off',
+        'use.auto': 'Switch to Auto', 'use.balanced': 'Switch to Balanced',
+        'tip.system': 'Follow system appearance',
+        'tip.paper': 'Use Paper theme',
+        'tip.ink': 'Use Ink theme',
         'dock.unavailable': 'Syncing settings…', 'dock.readonly': 'Read-only session', 'dock.saveFail': 'Save failed, reverted',
         'followup.label': 'Follow up: ', 'draftFilled': 'Added to draft', 'draftFilledHint': 'Added to composer draft — review and send',
       },
@@ -107,6 +127,228 @@ window.__ModuleLoader__.load({
     // Only completed assistant body blocks carry this source marker in 0.4.0-rc.1.
     // Preserve the original nodes and Markdown. Only add a disclosure to a
     // standalone heading immediately followed by a list in a settled reply.
+    // The host owns the rows, selection and tool disclosures. Never move or rewrite
+    // a message. A later tool in the same turn is required before folding any text.
+    const progressActions = {
+      read: ['正在阅读相关资料', 'Reading the relevant material'],
+      readImage: ['正在查看图片', 'Reviewing an image'],
+      search: ['正在查找需要的信息', 'Looking for information'],
+      webSearch: ['正在网上查找资料', 'Searching the web'],
+      webFetch: ['正在阅读网页', 'Reading a webpage'],
+      edit: ['正在修改内容', 'Updating content'],
+      write: ['正在保存内容', 'Saving content'],
+      plan: ['正在安排接下来的步骤', 'Planning the next steps'],
+      subagents: ['正在分工处理', 'Working on parallel tasks'],
+      questions: ['有问题需要确认', 'A question needs your attention'],
+      thinking: ['正在整理思路', 'Considering the next step'],
+      tools: ['正在处理', 'Working on your request'],
+    }
+    const attention = /[?？⚠]|失败|异常|风险|出错|错误|无法|不能|不可用|不成功|未成功|未通过|未完成|未验证|未确认|不支持|中断|停止|中止|阻塞|超时|拒绝|权限|请你|请确认|需要你|等待|是否继续|需授权|需确认|缺少|缺失|未找到|没有找到|警告|删除|覆盖|不可逆|\b(?:fail\w*|error|cannot|unable|blocked|warning|risk|permission|denied|confirm|approval|waiting|interrupted|timeout|unverified|missing|unsupported|delete|overwrite)\b/i
+    function progressLabel(text, action, lang) {
+      // Use the latest intent, not a file path or a quotation of past success.
+      const intent = text.split(/[。；！\n]|[.!;] /).filter(Boolean).at(-1) || ''
+      if (Object.hasOwn(progressActions, action) && action !== 'tools') return progressActions[action][lang]
+      if (/备份|back ?up/i.test(intent)) return ['正在准备备份', 'Preparing a backup'][lang]
+      if (/测试|验证|复测|校验|\b(?:test|verify|validate)\b/i.test(intent)) return ['正在检查结果', 'Checking the result'][lang]
+      if (/查找|寻找|定位|\b(?:find|locate)\b/i.test(intent)) return progressActions.search[lang]
+      if (/检查|核对|确认|查看|\b(?:inspect|check)\b/i.test(intent)) return ['正在核对信息', 'Checking the details'][lang]
+      return (progressActions[action] || progressActions.tools)[lang]
+    }
+
+    function mountProgress(locale) {
+      const flow = '[data-chat-flow]:not([data-step-process-content])'
+      const rows = '[data-chat-flow-kind],[data-step-process],[data-chat-running]'
+      const own = '[data-dr-progress]'
+      const pending = new Map()
+      const states = new Map()
+      let frame = 0
+      const clear = state => {
+        state.panel?.remove()
+        for (const el of state.marked) el.removeAttribute('data-dr-stage')
+        state.marked.clear()
+      }
+      const mark = (state, el, stage) => {
+        el.setAttribute('data-dr-stage', stage)
+        state.marked.add(el)
+      }
+      function render(root, header, nodes, running) {
+        let state = states.get(header)
+        const toggle = header?.querySelector('button[data-turn-process]')
+        const active = !!running && !!header?.hasAttribute('data-chat-empty') && !toggle
+        const lang = String(locale?.getSnapshot?.()?.active || 'zh').startsWith('zh') ? 0 : 1
+        const closed = !!toggle && !header.hasAttribute('data-chat-empty')
+        if (!closed && !active) return
+        const records = []
+        let tool = null, laterReply = false, lastActivity = '', lastText = ''
+        for (let i = nodes.length - 1; i >= 0; i--) {
+          const el = nodes[i], kind = el.dataset.chatFlowKind
+          if (el.hasAttribute('data-step-process') || kind === 'tool-call') {
+            if (kind === 'tool-call' || el.querySelector('[data-chat-flow-kind="tool-call"]')) {
+              tool = el.querySelector('[data-process-activity]')?.dataset.processActivity || 'tools'
+              if (!lastActivity && !laterReply) lastActivity = tool
+            }
+            continue
+          }
+          if (kind !== 'assistant-step' || el.dataset.chatGroupPart === 'reasoning') {
+            if (kind && kind !== 'turn-tail') tool = null
+            continue
+          }
+          if (!tool && laterReply) continue
+          const sources = el.querySelectorAll('div[data-text-interaction-source]:not([data-markdown-variant])')
+          const source = sources[0]
+          const text = source?.textContent.trim()
+          const simple = sources.length === 1 && source.childElementCount === 1 &&
+            !el.querySelector('button:not([data-dr-progress] button),video,audio,[role="alert"]') &&
+            source.firstElementChild.matches('p') && !source.querySelector('img,button,table,pre,textarea,.dr-card') &&
+            !el.querySelector('[data-streaming],.dr-card,[data-markdown-variant="compact"]')
+          if (tool && simple && text && text.length <= 320 && (active || laterReply) &&
+              !el.hasAttribute('data-turn-process-hidden') && !el.hidden) {
+            const alert = tool === 'questions' || attention.test(text)
+            records.unshift({ el, text, alert })
+            if (!laterReply) lastText = text
+          }
+          if (text || el.querySelector('.dr-card')) laterReply = true
+          tool = null
+        }
+        const normal = records.filter(r => !r.alert)
+        if (!normal.length) {
+          if (!records.length) return
+          if (state) clear(state)
+          state = { root, header, seen:true, marked:new Set() }
+          states.set(header, state)
+          for (const record of records) mark(state, record.el, 'notice')
+          return
+        }
+        const anchor = active ? normal.at(-1).el : normal[0].el
+        const nativeOpen = toggle?.getAttribute('aria-expanded') === 'true'
+        if (!state) {
+          state = { marked: new Set(), header, root }
+          states.set(header, state)
+        }
+        state.seen = true
+        if (state.nativeOpen !== nativeOpen || state.active !== active) state.open = nativeOpen
+        state.nativeOpen = nativeOpen
+        state.active = active
+        const live = active && lastActivity && lastText && !records.at(-1).alert
+        const title = live ? progressLabel(lastText, lastActivity, lang) : ''
+        const explanation = live && lastText.length <= 68 && !/[a-zA-Z_\\/`{}<>]|接口|进程|端口|目录|依赖|配置项|参数|脚本|令牌|凭证|协议|编译|网关|服务端|客户端|终端|缓存/.test(lastText) ? lastText : ''
+        const signature = [title, explanation, normal.length, state.open, lang].join('|')
+        if (state.signature === signature && state.panel?.parentElement === anchor &&
+            state.marked.size === records.length && records.every(r =>
+              state.marked.has(r.el) && r.alert === (r.el.dataset.drStage === 'notice'))) return
+        const focused = state.panel?.contains(document.activeElement)
+        clear(state)
+        state.signature = signature
+        const panel = document.createElement('div')
+        panel.dataset.drProgress = title ? 'live' : 'history'
+        if (title) {
+          const label = document.createElement('div')
+          label.className = 'dr-progress-label'
+          label.setAttribute('role', 'status')
+          const wave = document.createElement('span')
+          wave.setAttribute('aria-hidden', 'true')
+          for (let i = 0; i < 3; i++) wave.append(document.createElement('i'))
+          label.append(wave, document.createTextNode(title))
+          panel.append(label)
+          if (explanation && explanation !== title) {
+            const why = document.createElement('p')
+            why.textContent = explanation
+            panel.append(why)
+          }
+        }
+        const button = document.createElement('button')
+        button.type = 'button'
+        button.setAttribute('aria-expanded', String(state.open))
+        button.textContent = lang ? (state.open ? 'Hide updates' : 'Show updates') + ' · ' + normal.length :
+          (state.open ? '收起进度原文' : '查看进度原文') + ' · ' + normal.length + ' 条'
+        button.onclick = () => {
+          state.open = !state.open
+          schedule(root, header.dataset.chatTurn)
+        }
+        panel.append(button)
+        state.panel = panel
+        anchor.prepend(panel)
+        for (const {el, alert} of records) {
+          mark(state, el, alert ? 'notice' : state.open ? 'timeline' : el === anchor ? 'summary' : 'folded')
+        }
+        if (focused) button.focus({ preventScroll: true })
+      }
+
+      function scan(only, root) {
+        for (const state of states.values()) {
+          if (state.root === root) state.seen = root.isConnected && state.header.isConnected &&
+            only != null && !only.has(state.header.dataset.chatTurn)
+        }
+        if (root.isConnected) {
+          const list = root.querySelector(':scope > [data-slot="conversation.chat.flow"]') || root
+          const turns = new Map()
+          let current, running
+          for (const el of list.children) {
+            if (el.hasAttribute('data-chat-running') && !el.hasAttribute('data-holding')) running = current
+            const turn = el.dataset.chatTurn
+            if (!turn || !el.matches(rows)) continue
+            if (!turns.has(turn)) turns.set(turn, [])
+            current = turns.get(turn)
+            current.push(el)
+          }
+          for (const [turn, nodes] of turns) {
+            if (only && !only.has(turn)) continue
+            const header = nodes.find(n => n.dataset.chatFlowKind === 'turn-process')
+            if (header) render(root, header, nodes, nodes === running)
+          }
+        }
+        for (const [key, state] of states) if (state.root === root && !state.seen) {
+          clear(state)
+          states.delete(key)
+        }
+      }
+      function schedule(root, turn) {
+        if (!root) return
+        if (!turn) pending.set(root, null)
+        else {
+          if (!pending.has(root)) pending.set(root, new Set())
+          pending.get(root)?.add(turn)
+        }
+        if (!frame) frame = requestAnimationFrame(() => {
+          frame = 0
+          pending.forEach(scan)
+          pending.clear()
+        })
+      }
+      const watch = new MutationObserver(records => {
+        for (const m of records) {
+          if (m.target.nodeType !== 1 || m.target.closest(own)) continue
+          const root = m.target.closest(flow)
+          const turn = m.target.closest('[data-chat-turn]')?.dataset.chatTurn
+          if (m.type === 'attributes') {
+            schedule(root, turn)
+            continue
+          }
+          for (const n of [...m.addedNodes, ...m.removedNodes]) {
+            if (n.nodeType !== 1 || n.matches(own)) continue
+            if (n.matches('[data-slot="conversation.chat.flow"]')) schedule(root)
+            if (n.matches(flow)) schedule(n)
+            n.querySelectorAll(flow).forEach(nested => schedule(nested))
+            if (n.matches(rows + ',[data-text-interaction-source],[data-turn-process]') ||
+                m.target.closest('[data-chat-flow-kind="assistant-step"]')) schedule(root, turn || n.dataset.chatTurn)
+          }
+        }
+      })
+      watch.observe(document.body, {subtree:true, childList:true, attributes:true,
+        attributeFilter:['data-chat-empty','data-turn-process-hidden','data-text-interaction-source',
+          'data-process-activity','data-streaming','data-holding','aria-expanded']})
+      const unsubscribe = locale?.subscribe?.(() => document.querySelectorAll(flow).forEach(root => schedule(root)))
+      document.querySelectorAll(flow).forEach(root => scan(null, root))
+      return () => {
+        unsubscribe?.()
+        watch.disconnect()
+        if (frame) cancelAnimationFrame(frame)
+        states.forEach(clear)
+        states.clear()
+      }
+    }
+
+
     function mountReading(form, style, locale) {
       const source = '[data-chat-flow-kind="assistant-step"]:not([data-chat-group-part="reasoning"]) div[data-text-interaction-source]:not([data-markdown-variant])'
       const buttons = new Set()
@@ -206,18 +448,21 @@ window.__ModuleLoader__.load({
         }
         changed.forEach(inspect)
       })
-      let enabled
+      let enabled, disposeProgress
       const refresh = () => {
         const value = form?.getSnapshot?.()?.value?.enabled !== false
         if (value === enabled) return
         enabled = value
         style.textContent = CSS_TEXT + (enabled ? READING_CSS : '')
         if (enabled) {
+          disposeProgress = mountProgress(locale)
           document.querySelectorAll(source).forEach(inspect)
           observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-text-interaction-source'] })
         } else clear()
       }
       function clear() {
+        disposeProgress?.()
+        disposeProgress = undefined
         observer.disconnect()
         buttons.forEach(button => button.remove())
         buttons.clear()
@@ -231,6 +476,59 @@ window.__ModuleLoader__.load({
     }
 
     const READING_CSS = `
+[data-dr-stage="folded"], [data-dr-stage="summary"] > :not([data-dr-progress]) { display:none !important; }
+[data-dr-stage="timeline"] div[data-text-interaction-source] {
+  border-inline-start: 2px solid color-mix(in srgb,currentColor 22%,transparent);
+  padding-inline-start: 14px;
+}
+[data-dr-stage="timeline"] div[data-text-interaction-source] > p {
+  font-size: max(14px,.91rem) !important;
+  line-height:1.65 !important;
+  color: var(--dsw-alias-label-secondary,currentColor);
+}
+[data-dr-stage="notice"] div[data-text-interaction-source] {
+  border-inline-start:3px solid #cc933d;
+  padding:6px 12px;
+  background:color-mix(in srgb,#dd9e36 8%,transparent);
+  border-radius:0 8px 8px 0;
+}
+[data-dr-progress] {
+  --progress-accent:color-mix(in srgb,#009c86 50%,var(--dsw-alias-label-primary,currentColor));
+  color:var(--dsw-alias-label-primary,inherit);
+  box-sizing:border-box; max-width:48rem; font-size:14px;
+}
+[data-dr-progress]:not([data-dr-progress="history"]) {
+  border:1px solid color-mix(in srgb,var(--progress-accent) 32%,transparent);
+  background:color-mix(in srgb,var(--progress-accent) 6%,transparent);
+  padding:12px 16px; border-radius:14px;
+}
+
+.dr-progress-label { display:flex; gap:12px; align-items:center; font-size:16px; font-weight:650; line-height:1.55; }
+.dr-progress-label span { display:flex; gap:3px; align-items:center; height:22px; }
+.dr-progress-label i { width:3px; height:16px; background:var(--progress-accent); border-radius:4px; }
+[data-dr-progress="live"] i { animation:dr-wave .78s ease-in-out infinite alternate; }
+.dr-progress-label i:nth-child(2) { animation-delay:-.5s; height:20px; }
+.dr-progress-label i:last-child { animation-delay:-.24s; }
+@keyframes dr-wave { from {transform:scaleY(.32)} to {transform:scaleY(1)} }
+[data-dr-progress] button {
+  display:inline-flex; align-items:center; gap:9px; cursor:pointer; color:var(--dsw-alias-label-secondary,inherit);
+  min-height:30px; max-width:100%; border:none; background:none; padding:3px 5px;
+  border-radius:6px; font:inherit; font-size:13px; overflow-wrap:anywhere;
+}
+[data-dr-progress] button::before {
+  content:""; width:6px; height:6px; border:solid currentColor; border-width:0 1.5px 1.5px 0;
+  transform:rotate(-45deg); transition:transform .18s ease-out;
+}
+[data-dr-progress] button[aria-expanded="true"]::before { transform:rotate(45deg); }
+[data-dr-progress] button:hover { background:color-mix(in srgb,currentColor 8%,transparent); }
+[data-dr-progress] button:focus-visible { outline:2px solid var(--progress-accent); }
+[data-dr-progress] p { font-size:14px; line-height:1.6; margin:6px 0 0; overflow-wrap:anywhere; }
+[data-dr-stage="timeline"] [data-dr-progress] { margin-bottom:10px; }
+@media (prefers-reduced-motion: reduce) {
+  [data-dr-progress] i { animation:none; }
+  [data-dr-progress] button::before { transition:none; }
+}
+
 [data-chat-flow-kind="assistant-step"]:not([data-chat-group-part="reasoning"])
   div[data-text-interaction-source]:not([data-markdown-variant]):not(:has([data-markdown-variant="compact"])) {
   container: dr-reading / inline-size;
@@ -495,10 +793,10 @@ window.__ModuleLoader__.load({
 /* The host shares this flex row with stats and the context meter. */
 .dr-dock-wrap {
   container: dr-dock / inline-size;
-  flex: 0 1 auto; inline-size: 380px; max-inline-size: 100%; min-inline-size: 0;
+  flex: 0 1 auto; inline-size: 176px; max-inline-size: 100%; min-inline-size: 0;
   margin-inline: auto; align-self: center;
 }
-.dr-dock-wrap[data-lang="en"] { inline-size: 452px; }
+.dr-dock-wrap[data-lang="en"] { inline-size: 248px; }
 .dr-dock {
   position: relative; display: flex; flex-wrap: nowrap; align-items: center; gap: 2px;
   box-sizing: border-box; width: 100%; padding: 2px;
@@ -506,7 +804,7 @@ window.__ModuleLoader__.load({
   border-radius: 10px; color: var(--dr-muted);
   font-size: 12px; line-height: 1.25; white-space: nowrap;
 }
-.dr-dock-label { padding-inline: 6px 4px; font-weight: 550; }
+.dr-dock-wrap[data-off] { inline-size: 106px; }
 .dr-dock :is(button,select) {
   margin: 0; min-width: 0; height: 27px; box-sizing: border-box;
   font: inherit; white-space: nowrap; border-radius: 7px; cursor: pointer;
@@ -522,51 +820,38 @@ window.__ModuleLoader__.load({
 .dr-dock select { color: var(--dr-text); background: var(--dr-surface-sub); padding: 0 4px; border: 1px solid var(--dr-border); }
 .dr-dock option { background: var(--dr-surface); color: var(--dr-text); }
 .dr-level { display: none; flex: 1 1 0; }
-.dr-theme-control {
-  display: grid; position: relative; flex: none; padding-inline-start: 4px;
-  border-inline-start: 1px solid var(--dr-border); align-items: center;
+.dr-menu {
+  position:relative; display:grid; place-items:center; flex:none;
+  border-inline-start:1px solid var(--dr-border); padding-inline-start:2px;
 }
-.dr-theme-control svg { display: none; position: absolute; inset-inline-end: 7px; pointer-events: none; }
-.dr-dock-note { font-size: 11px; color: var(--dsw-alias-state-error-primary, currentColor); margin-top: 2px; overflow-wrap:anywhere; }
-@container dr-dock (width < 368px) {
-  .dr-dock-label { display: none; }
+.dr-menu svg { position:absolute; pointer-events:none; }
+.dr-menu:hover { color:var(--dr-text); }
+.dr-dock .dr-more {
+  appearance:none; width:29px; padding:0; border:none; color:transparent;
+  background:transparent; opacity:0; z-index:1;
 }
-@container dr-dock (width < 440px) {
-  .dr-dock:lang(en) .dr-dock-label { display: none; }
+.dr-menu:focus-within { outline:2px solid var(--dr-brand); outline-offset:-2px; border-radius:6px; }
+.dr-menu:hover { background:var(--dr-surface-sub); }
+.dr-dock optgroup { background:var(--dr-surface); color:var(--dr-muted); }
+.dr-dock-note { font-size:11px; color:var(--dsw-alias-state-error-primary,currentColor); margin-top:2px; overflow-wrap:anywhere; }
+@container dr-dock (width < 230px) {
+  .dr-dock:lang(en) .dr-dock-btn { display:none; }
+  .dr-dock:lang(en) .dr-level { display:block; }
 }
-@container dr-dock (width < 310px) {
-  .dr-dock-btn { padding-inline: 1px; }
-  .dr-theme-control { padding-inline-start: 2px; }
-  .dr-theme-control svg { display: block; }
-  .dr-dock .dr-theme { width: 30px; appearance: none; color: transparent; padding: 0; }
+@container dr-dock (width < 154px) {
+  .dr-dock-btn { display:none; }
+  .dr-level { display:block; }
 }
-@container dr-dock (width < 380px) {
-  .dr-dock:lang(en) .dr-dock-btn { display: none; }
-  .dr-dock:lang(en) .dr-level { display: block; }
+@container dr-dock (width < 132px) {
+  .dr-dock .dr-level { appearance:none; text-align:center; padding:0; }
 }
-@container dr-dock (width < 182px) {
-  .dr-dock:lang(en) .dr-theme-control svg { display: block; }
-  .dr-dock:lang(en) .dr-theme { width: 30px; appearance: none; color: transparent; padding: 0; }
-}
-@container dr-dock (width < 234px) {
-  .dr-dock-label, .dr-dock-btn { display: none; }
-  .dr-level { display: block; }
-}
-@container dr-dock (155px <= width < 234px) {
-  .dr-theme-control svg { display: none; }
-  .dr-dock .dr-theme { width: auto; appearance: auto; color: var(--dr-text); padding-inline: 4px; }
-}
-@container dr-dock (width < 155px) {
-  .dr-dock .dr-level { appearance: none; text-align: center; padding: 0; }
-}
-@container dr-dock (width < 118px) {
-  .dr-dock:lang(en) .dr-level { color: transparent; }
-  .dr-dock:lang(en) .dr-level-icon { display: block; }
-}
-.dr-level-icon { display:none; position: absolute; left: calc(50% - 25px); pointer-events: none; }
-@container dr-dock (width < 76px) {
-  .dr-dock .dr-level { color: transparent; }
-  .dr-dock .dr-level-icon { display: block; }
+@container dr-dock (width < 112px) {
+  .dr-dock:lang(en) .dr-level { font-size:0; }
+  .dr-dock:lang(en) .dr-level option { font-size:12px; }
+  .dr-dock:lang(en)::before {
+    content:attr(data-short); position:absolute; inset-inline:3px 37px;
+    text-align:center; pointer-events:none; color:var(--dr-text);
+  }
 }
 @media (forced-colors: active) {
   .dr-dock .dr-active { border-color: Highlight; text-decoration: underline; }
@@ -1260,29 +1545,25 @@ window.__ModuleLoader__.load({
         }
 
         const theme = useTheme()
-        const options = [
-          ['auto', t('level.auto')],
-          ['compact', t('level.compact')],
-          ['balanced', t('level.balanced')],
-          ['visual', t('level.visual')],
-          ['off', t('level.off')],
-        ]
+        const middle = (effective === 'off' ? val.level : effective) === 'auto' ? 'auto' : 'balanced'
+        const alternate = middle === 'auto' ? 'balanced' : 'auto'
+        const options = ['compact', middle, 'visual'].map(key => [key, t('level.' + key)])
+        const off = effective === 'off'
+        const short = { auto: 'Auto', compact: 'Min', balanced: 'Bal', visual: 'Vis', off: 'Off' }
+        const hint = key => loading ? t('dock.unavailable') : !writable ? t('dock.readonly') : t('tip.' + key)
         const note = !loading && !writable ? t('dock.readonly') : errorMsg
-        return h('div', { className: 'dr-dock-wrap', 'data-lang': lang },
+        return h('div', { className: 'dr-dock-wrap', 'data-lang': lang, 'data-off': off ? '' : undefined },
           h('div', {
-            className: 'dr-dock', 'data-dr-theme': theme, lang,
+            className: 'dr-dock', 'data-dr-theme': theme, lang, 'data-short': short[effective],
             role: 'group', 'aria-label': t('dock.title'), 'aria-busy': !!pendingLevel,
-            title: loading ? t('dock.unavailable') : t('dock.hint'),
           },
-          h('span', { className: 'dr-dock-label' }, t('dock.title')),
           h('select', {
-            className: 'dr-level', value: effective, title: t('dock.title') + ' · ' + t('level.' + effective),
+            className: 'dr-level', value: effective, title: hint('density'),
             'aria-label': t('dock.title'), disabled: !writable, onChange: ev => choose(ev.target.value),
-          }, options.map(([key, label]) => h('option', { key, value: key }, label))),
-          h('svg', { className: 'dr-level-icon', width: 16, height: 16, viewBox: '0 0 16 16', 'aria-hidden': true },
-            h('path', { d: 'M2 3h12M2 8h9M2 13h6', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round' })),
+          }, off ? h('option', { value: 'off', disabled: true, hidden: true }, t('disabled')) : null,
+          options.map(([key, label]) => h('option', { key, value: key, title: hint(key) }, label))),
           options.map(([key, label]) => h('button', {
-            key, type: 'button',
+            key, type: 'button', title: hint(key),
             className: `dr-dock-btn${effective === key && !loading ? ' dr-active' : ''}`,
             'aria-pressed': effective === key && !loading ? 'true' : 'false',
             disabled: loading || !writable,
@@ -1297,14 +1578,23 @@ window.__ModuleLoader__.load({
               controls[next].focus()
             },
           }, label)),
-          h('div', { className: 'dr-theme-control' },
+          h('div', { className: 'dr-menu' },
             h('select', {
-              className: 'dr-theme', value: theme, title: t('theme') + ' · ' + t(theme), 'aria-label': t('theme'),
-              onChange: ev => chooseTheme(ev.target.value),
-            }, themes.map(key => h('option', { key, value: key }, t(key)))),
-            h('svg', { width: 16, height: 16, viewBox: '0 0 16 16', 'aria-hidden': true },
-              h('circle', { cx: 8, cy: 8, r: 6, stroke: 'currentColor', strokeWidth: 1.5, fill: 'none' }),
-              h('path', { d: 'M8 2a6 6 0 0 0 0 12Z', fill: 'currentColor' })))),
+              className: 'dr-more', value: '', title: t('more'), 'aria-label': t('more'),
+              onChange: ev => {
+                const action = ev.target.value
+                if (themes.includes(action)) chooseTheme(action)
+                else if (action === 'resume') choose(val.level || 'balanced')
+                else if (action === alternate || action === 'off') choose(action)
+              },
+            },
+            h('option', { value: '', disabled: true, hidden: true }, t('more')),
+            h('option', { value: alternate, disabled: !writable, title: hint(alternate) }, t('use.' + alternate)),
+            h('optgroup', { label: t('theme') }, themes.map(key =>
+              h('option', { key, value: key, title: t('tip.' + key) }, (theme === key ? '✓ ' : '') + t(key)))),
+            h('option', { value: off ? 'resume' : 'off', disabled: !writable }, t(off ? 'resume' : 'tip.off'))),
+            h('svg', { width: 18, height: 16, viewBox: '0 0 18 16', fill: 'currentColor', 'aria-hidden': true },
+              [3, 9, 15].map(cx => h('circle', { key: cx, cx, cy: 8, r: 1.5 }))))),
           note ? h('div', { className: 'dr-dock-note', role: 'alert' }, note) : null)
       }
       return DensityDock
