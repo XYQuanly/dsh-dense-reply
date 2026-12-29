@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Dense replies",
-    "description": "Adds a pinned progress card, native typography, folding and article views. Makes agent answers lead with the conclusion, cut filler and repeated summaries, and present key facts as structured cards (results, diagnosis, decisions, comparison, bar charts, metrics, steps/flow, pros & cons). Evidence and reasoning fold by default with one-click follow-ups. A composer dock switches between Auto, Compact, Balanced, Visual, and Off instantly for the next reply, with zero extra model requests; /dense works too.",
+    "description": "Follow tasks in a pinned progress card, expand grouped tool output, and read long replies by section. Use the dock or /dense to choose Compact, Balanced, Visual or Auto, or turn formatting off. No extra model requests.",
     "detail": "docs/DETAIL.md"
   }
 }

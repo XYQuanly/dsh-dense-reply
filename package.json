@@ -1,6 +1,6 @@
 {
   "name": "dsh-dense-reply",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "description": "提高 Agent 回复的信息密度与可视化程度：结论先行、结构化卡片、折叠详情与一键追问。",
   "license": "MIT",
@@ -36,6 +36,7 @@
     "client.js",
     "cordis.patch.yml",
     "locale/*.json",
+    "docs/cover.svg",
     "docs/DETAIL.md",
     "docs/DETAIL.zh.md",
     "docs/ink.png",

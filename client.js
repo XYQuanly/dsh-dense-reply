@@ -26,7 +26,8 @@ window.__ModuleLoader__.load({
         'tip.system': '跟随系统外观',
         'tip.paper': '使用纸白主题',
         'tip.ink': '使用墨夜主题',
-        'dock.unavailable': '配置同步中…', 'dock.readonly': '只读模式，无法切换', 'dock.saveFail': '保存失败，已还原',
+        'status.done': '已完成', 'status.active': '进行中', 'status.warn': '警告', 'status.blocked': '受阻', 'status.todo': '待办',
+        'dock.unavailable': '配置同步中…', 'dock.readonly': '只读模式，无法切换', 'dock.saveFail': '保存失败，请核对设置',
         'followup.label': '追问：', 'draftFilled': '已填入输入框', 'draftFilledHint': '填入输入框，确认后发送',
       },
       en: {
@@ -49,7 +50,8 @@ window.__ModuleLoader__.load({
         'tip.system': 'Follow system appearance',
         'tip.paper': 'Use Paper theme',
         'tip.ink': 'Use Ink theme',
-        'dock.unavailable': 'Syncing settings…', 'dock.readonly': 'Read-only session', 'dock.saveFail': 'Save failed, reverted',
+        'status.done': 'Done', 'status.active': 'In progress', 'status.warn': 'Warning', 'status.blocked': 'Blocked', 'status.todo': 'To do',
+        'dock.unavailable': 'Syncing settings…', 'dock.readonly': 'Read-only session', 'dock.saveFail': 'Save failed. Check settings.',
         'followup.label': 'Follow up: ', 'draftFilled': 'Added to draft', 'draftFilledHint': 'Added to composer draft — review and send',
       },
     }
@@ -143,16 +145,6 @@ window.__ModuleLoader__.load({
       thinking: ['正在整理思路', 'Considering the next step'],
       tools: ['正在处理', 'Working on your request'],
     }
-    // A failed check with more tools to run is not by itself a request for help.
-    // Keep explicit decisions, blockers and destructive operations outside the fold.
-    const decision = /[?？⚠]|请(?:你|您|先)?(?:确认|选择|允许|授权|提供|批准|决定|输入)|(?:需要|等待|等候)(?:你|您|用户|人工)(?:的)?(?:确认|选择|授权|批准|决定|输入|提供|操作|介入)|是否继续|\b(?:please (?:confirm|approve|choose|provide|authorize)|(?:need|waiting for|requires?) (?:your|user) (?:approval|confirmation|input|permission))\b/i
-    const blocker = /(?:无法|不能|没法)(?:再|继续)?(?:继续|推进|执行下一步|完成任务)|(?:任务|流程|操作)(?:已|被)?(?:阻塞|中止|暂停|中断)|\b(?:cannot proceed|cannot continue|unable to proceed|task is blocked)\b/i
-    // “覆盖” also means coverage. Require an operation or a concrete target.
-    const destructive = /不可逆|无法撤销|删除|\b(?:irreversible|delete|overwrite)\b/i
-    const overwrite = /(?:即将|将要|将会|将|准备|打算|直接|强制|正在|会|要|执行|已|尝试)覆盖(?!率|范围|统计|情况|不足|不够|测试|缺口)|覆盖(?:掉|写入|原有|原始|现有|已有|本地|原|目标|旧|该|此|这个|同名|指定|当前的?)?(?:文件|数据|内容|配置|设置|目录|记录|版本|备份|代码|路径|文档|报告|磁盘|分区|仓库|[A-Za-z]:[\\/]|[./\\][\w.-]+|[\w-]+\.[a-z0-9]+)/i
-    function needsAttention(text, tool) {
-      return tool === 'questions' || decision.test(text) || blocker.test(text) || destructive.test(text) || overwrite.test(text)
-    }
     function progressLabel(text, action, lang) {
       // Use the latest intent, not a file path or a quotation of past success.
       const intent = text.split(/[。；！\n]|[.!;] /).filter(Boolean).at(-1) || ''
@@ -178,6 +170,10 @@ window.__ModuleLoader__.load({
         '[role="checkbox"]', '[role="radio"]', '[role="switch"]',
         ':is(button,[role="button"]):not([data-process-activity],[aria-expanded],[data-tool] *,[data-variant="think"] *)'
       ].join(',')
+      const interactive = protectedUI + ',a[href],button,[role="button"],[role="link"],[contenteditable=""],[tabindex]:not([tabindex="-1"])'
+      function hasInteraction(el) {
+        return el.matches(protectedUI) || [...el.querySelectorAll(interactive)].some(node => !node.closest(own))
+      }
       function passiveRow(el) {
         const kind = el.dataset.chatFlowKind
         const process = el.hasAttribute('data-step-process') || kind === 'tool-call' ||
@@ -187,6 +183,7 @@ window.__ModuleLoader__.load({
       }
       const pending = new Map()
       const states = new Map()
+      const indexes = new WeakMap()
       let queued = false
       const clear = (state, keepPanel = false) => {
         state.draftWatch?.disconnect()
@@ -229,6 +226,11 @@ window.__ModuleLoader__.load({
           // A settled reply without a following activity may be the final answer.
           // Leave it in its native row even if DSH hasn't cleared the running flag.
           const streaming = el.querySelector('[data-streaming]')
+          if (hasInteraction(el)) {
+            laterReply = true
+            tool = null
+            continue
+          }
           if (active && !laterReply && lastActivity !== 'questions' && (!tool || streaming) && !el.hidden && !el.hasAttribute('data-turn-process-hidden') &&
               !el.querySelector('button:not([data-dr-progress] button),video,audio,[role="alert"],.dr-card,[data-markdown-variant]') &&
               (streaming || (lastActivity && lastActivity !== 'thinking' && sources.length === 1 && text && text.length <= 320))) {
@@ -243,24 +245,22 @@ window.__ModuleLoader__.load({
             !el.querySelector('[data-streaming],.dr-card,[data-markdown-variant="compact"]')
           if (tool && simple && text && text.length <= 320 && (active || laterReply) &&
               !el.hasAttribute('data-turn-process-hidden') && !el.hidden) {
-            const alert = needsAttention(text, tool)
-            records.unshift({ el, text, alert })
+            records.unshift(el)
             if (!laterReply) lastText = text
           }
           if ((active && streaming) || text || el.querySelector('.dr-card')) laterReply = true
           tool = null
         }
-        const normal = records.filter(r => !r.alert)
         const native = active ? nodes.filter(passiveRow) : []
         if (!records.length && !draft && !native.length) return
         const waiting = active && lastActivity === 'questions'
         const live = active && !waiting
-        const detailCount = normal.length + native.length
+        const detailCount = records.length + native.length
         // Include the elapsed-time strip in the disclosure, but don't count it as a step.
         if (active && detailCount && !running.querySelector(protectedUI)) native.push(running)
         // A live panel must be a sibling of the flow rows. A sticky child of an
         // assistant row is constrained by that row and scrolls away with it.
-        const anchor = normal[0]?.el
+        const anchor = records[0]
         const nativeOpen = toggle?.getAttribute('aria-expanded') === 'true'
         if (!state) {
           state = { marked: new Set(), header, root }
@@ -270,22 +270,19 @@ window.__ModuleLoader__.load({
         if (state.nativeOpen !== nativeOpen || state.active !== active) state.open = nativeOpen
         state.nativeOpen = nativeOpen
         state.active = active
-        if (draft || records.at(-1)?.alert) lastText = ''
+        if (draft) lastText = ''
         const title = active ? progressLabel(lastText, lastActivity, lang) : ''
         const explanation = live && lastText && lastText.length <= 68 && !/[a-zA-Z_\\/`{}<>]|接口|进程|端口|目录|依赖|配置项|参数|脚本|令牌|凭证|协议|编译|网关|服务端|客户端|终端|缓存/.test(lastText) ? lastText : ''
-        const signature = [title, explanation, !!draft, normal.length, detailCount, state.open, lang].join('|')
+        const signature = [title, explanation, !!draft, records.length, detailCount, state.open, lang].join('|')
         const positioned = active ? header.nextElementSibling === state.panel : state.panel?.parentElement === anchor
         if (state.signature === signature && positioned && state.draft === draft &&
             state.marked.size === records.length + Number(!!draft) + native.length &&
-            native.every(el => state.marked.has(el)) && records.every(r =>
-              state.marked.has(r.el) && r.alert === (r.el.dataset.drStage === 'notice'))) return
+            native.every(el => state.marked.has(el)) && records.every(el => state.marked.has(el))) return
         const focused = state.panel?.contains(document.activeElement)
         const reuse = live && positioned && state.panel?.dataset.drProgress === 'live'
         clear(state, reuse)
         state.signature = signature
         state.draft = draft
-        for (const record of records) if (record.alert) mark(state, record.el, 'notice')
-        if (!active && !normal.length) return
         const panel = reuse ? state.panel : document.createElement('div')
         panel.dataset.drProgress = waiting ? 'waiting' : live ? 'live' : 'history'
         if (reuse) {
@@ -340,39 +337,57 @@ window.__ModuleLoader__.load({
         if (!active) anchor.prepend(panel)
         else if (!reuse) header.after(panel)
         for (const el of native) mark(state, el, state.open ? 'detail' : 'native')
-        for (const {el, alert} of records) {
-          if (!alert) mark(state, el, state.open ? 'timeline' : !active && el === anchor ? 'summary' : 'folded')
+        for (const el of records) {
+          mark(state, el, state.open ? 'timeline' : !active && el === anchor ? 'summary' : 'folded')
         }
         if (focused && detailCount) button.focus({ preventScroll: true })
       }
 
+      // Rebuild on direct row changes only. Changes inside a turn (including
+      // streaming, disclosure and holding) can use its existing row references.
+      function indexFlow(root) {
+        const list = root.querySelector(':scope > [data-slot="conversation.chat.flow"]') || root
+        const turns = new Map()
+        let current, running, status
+        for (const el of list.children) {
+          if (el.hasAttribute('data-chat-running')) {
+            running = current
+            status = el
+            continue
+          }
+          const turn = el.dataset.chatTurn
+          if (!turn || !el.matches(rows)) continue
+          if (!turns.has(turn)) turns.set(turn, [])
+          current = turn
+          turns.get(turn).push(el)
+        }
+        const index = { turns, running, status }
+        indexes.set(root, index)
+        return index
+      }
       function scan(only, root) {
-        for (const state of states.values()) {
-          if (state.root === root) state.seen = root.isConnected && state.header.isConnected &&
-            only != null && !only.has(state.header.dataset.chatTurn)
+        const cached = indexes.get(root)
+        if (!cached || !root.isConnected) only = null
+        if (!only) for (const state of states.values()) {
+          if (state.root === root) state.seen = false
         }
         if (root.isConnected) {
-          const list = root.querySelector(':scope > [data-slot="conversation.chat.flow"]') || root
-          const turns = new Map()
-          let current, running, status
-          for (const el of list.children) {
-            if (el.hasAttribute('data-chat-running') && !el.hasAttribute('data-holding')) {
-              running = current
-              status = el
+          const { turns, running, status } = cached || indexFlow(root)
+          for (const turn of only || turns.keys()) {
+            const nodes = turns.get(turn)
+            const header = nodes?.find(n => n.dataset.chatFlowKind === 'turn-process')
+            if (!header) continue
+            const state = states.get(header)
+            if (state) state.seen = false
+            const active = turn === running && status && !status.hidden && !status.hasAttribute('data-holding')
+            render(root, header, nodes, active ? status : null)
+            if (state && !state.seen) {
+              clear(state)
+              states.delete(header)
             }
-            const turn = el.dataset.chatTurn
-            if (!turn || !el.matches(rows)) continue
-            if (!turns.has(turn)) turns.set(turn, [])
-            current = turns.get(turn)
-            current.push(el)
           }
-          for (const [turn, nodes] of turns) {
-            if (only && !only.has(turn)) continue
-            const header = nodes.find(n => n.dataset.chatFlowKind === 'turn-process')
-            if (header) render(root, header, nodes, nodes === running ? status : null)
-          }
-        }
-        for (const [key, state] of states) if (state.root === root && !state.seen) {
+        } else indexes.delete(root)
+        if (!only) for (const [key, state] of states) if (state.root === root && !state.seen) {
           clear(state)
           states.delete(key)
         }
@@ -398,12 +413,19 @@ window.__ModuleLoader__.load({
           const root = m.target.closest(flow)
           const turn = m.target.closest('[data-chat-turn]')?.dataset.chatTurn
           if (m.type === 'attributes') {
-            schedule(root, turn)
+            if (!root) continue
+            if (['data-chat-turn','data-chat-flow-kind','data-chat-running','data-step-process'].includes(m.attributeName)) {
+              indexes.delete(root)
+              schedule(root)
+            } else schedule(root, m.target.hasAttribute('data-chat-running') ? indexes.get(root)?.running : turn)
             continue
           }
           for (const n of [...m.addedNodes, ...m.removedNodes]) {
             if (n.nodeType !== 1 || n.matches(own)) continue
-            if (n.matches('[data-slot="conversation.chat.flow"]')) schedule(root)
+            if (root && (m.target === root || m.target.matches('[data-slot="conversation.chat.flow"]'))) {
+              indexes.delete(root)
+              schedule(root)
+            }
             if (n.matches(flow)) schedule(n)
             n.querySelectorAll(flow).forEach(nested => schedule(nested))
             if (root && m.target.closest('[data-step-process],[data-chat-flow-kind="tool-call"],[data-chat-running]') &&
@@ -415,7 +437,7 @@ window.__ModuleLoader__.load({
         }
       })
       watch.observe(document.body, {subtree:true, childList:true, attributes:true,
-        attributeFilter:['data-chat-empty','data-turn-process-hidden','data-text-interaction-source',
+        attributeFilter:['hidden','href','tabindex','type','data-chat-turn','data-chat-flow-kind','data-chat-running','data-step-process','data-chat-empty','data-turn-process-hidden','data-text-interaction-source',
           'data-process-activity','data-streaming','data-holding','aria-expanded','data-chat-group-part',
           'data-approval-key','data-question-key','data-plan-review-key','data-tool','role','contenteditable']})
       const unsubscribe = locale?.subscribe?.(() => document.querySelectorAll(flow).forEach(root => schedule(root)))
@@ -432,7 +454,18 @@ window.__ModuleLoader__.load({
 
     function mountReading(form, style, locale) {
       const source = '[data-chat-flow-kind="assistant-step"]:not([data-chat-group-part="reasoning"]) div[data-text-interaction-source]:not([data-markdown-variant])'
-      const buttons = new Set()
+      const buttons = new Map()
+      let nextId = 0
+      function release(button) {
+        const link = buttons.get(button)
+        if (link.generated && link.list.id === link.id) link.list.removeAttribute('id')
+        buttons.delete(button)
+        button.remove()
+      }
+      function labelButton(button, label) {
+        const t = makeT(locale?.getSnapshot?.()?.active || 'zh-CN')
+        button.setAttribute('aria-label', t('toggle') + ' ' + label)
+      }
       const formatted = new Map()
       const headings = new Set()
       function restore(node, previous) {
@@ -480,18 +513,31 @@ window.__ModuleLoader__.load({
           button.type = 'button'
           button.className = 'dr-native-toggle'
           button.setAttribute('aria-expanded', 'true')
-          const t = makeT(locale?.getSnapshot?.()?.active || 'zh-CN')
-          button.setAttribute('aria-label', t('toggle') + ' ' + label)
+          const generated = !list.id
+          if (generated) {
+            let id
+            do { id = 'dr-list-' + (++nextId) } while (document.getElementById(id))
+            list.id = id
+          }
+          button.setAttribute('aria-controls', list.id)
+          labelButton(button, label)
           button.onclick = () => button.setAttribute('aria-expanded', String(button.getAttribute('aria-expanded') !== 'true'))
           heading.append(button)
-          buttons.add(button)
+          buttons.set(button, { list, heading, generated, id:list.id, label })
         }
       }
       const observer = new MutationObserver(records => {
         const changed = new Set()
         let cleanup = false
         for (const record of records) {
+          if (record.type === 'characterData' || record.type === 'childList') {
+            const target = record.target.nodeType === 3 ? record.target.parentElement : record.target
+            const part = target?.closest('ul,ol,h2,h3,h4,[data-dr-heading],strong')
+            const root = part?.closest(source)
+            if (root) changed.add(root)
+          }
           if (record.type === 'attributes') {
+            if (record.attributeName === 'id' && !record.target.matches('ul,ol')) continue
             cleanup = true
             if (record.target.matches(source)) changed.add(record.target)
           }
@@ -518,10 +564,13 @@ window.__ModuleLoader__.load({
             headings.delete(el)
           }
         }
-        for (const button of buttons) {
-          if (!button.isConnected || !button.closest(source)) {
-            button.remove()
-            buttons.delete(button)
+        for (const [button, { list, heading, id, label }] of buttons) {
+          const root = heading.closest(source)
+          if (!button.isConnected || button.parentElement !== heading || !root || heading.nextElementSibling !== list ||
+              list.id !== id || list.textContent.length < 90 || heading.textContent.trim() !== label ||
+              (heading.tagName === 'P' && !isStandaloneLabel(heading))) {
+            release(button)
+            if (root?.isConnected) changed.add(root)
           }
         }
         for (const [node, previous] of formatted) {
@@ -538,14 +587,14 @@ window.__ModuleLoader__.load({
         if (enabled) {
           disposeProgress = mountProgress(locale)
           document.querySelectorAll(source).forEach(inspect)
-          observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-text-interaction-source'] })
+          observer.observe(document.body, { childList:true, characterData:true, subtree:true, attributes:true, attributeFilter:['data-text-interaction-source','id'] })
         } else clear()
       }
       function clear() {
         disposeProgress?.()
         disposeProgress = undefined
         observer.disconnect()
-        buttons.forEach(button => button.remove())
+        for (const button of buttons.keys()) release(button)
         buttons.clear()
         headings.forEach(el => el.removeAttribute('data-dr-heading'))
         headings.clear()
@@ -553,10 +602,29 @@ window.__ModuleLoader__.load({
       }
       refresh()
       const unsubscribe = form?.subscribe?.(refresh)
-      return () => { unsubscribe?.(); clear() }
+      const unlocale = locale?.subscribe?.(() => {
+        for (const [button, link] of buttons) labelButton(button, link.label)
+      })
+      return () => { unlocale?.(); unsubscribe?.(); clear() }
     }
 
     const READING_CSS = `
+/* Preserve DSH's scroll viewport, disclosure events and nested-call indentation.
+   Only indent visible children of a real disclosure, never the next sibling group. */
+[data-chat-flow] [data-step-process]:has(> div > [data-process-activity][aria-expanded="true"])
+  > [data-step-process-body] > [data-step-process-content],
+[data-chat-flow] [data-open] > [data-disclosure-header]:has(> [data-disclosure-row] [aria-expanded="true"], > [data-disclosure-row][aria-expanded="true"]) + div {
+  box-sizing:border-box;
+  min-inline-size:0;
+  margin-inline-start:clamp(4px,1.6%,8px);
+  padding-inline-start:clamp(6px,3%,15px);
+  border-inline-start:1px solid color-mix(in srgb,var(--dsw-alias-label-secondary,currentColor) 28%,transparent);
+}
+[data-chat-flow] [data-step-process] [data-process-activity][aria-expanded="true"],
+[data-chat-flow] [data-open] > [data-disclosure-header] > [data-disclosure-row][aria-expanded="true"] {
+  color:var(--dsw-alias-label-primary,inherit);
+  font-weight:600;
+}
 [data-dr-stage="native"], [data-dr-stage="draft"], [data-dr-stage="folded"], [data-dr-stage="summary"] > :not([data-dr-progress]) { display:none !important; }
 [data-dr-stage="timeline"] div[data-text-interaction-source] {
   border-inline-start: 2px solid color-mix(in srgb,currentColor 22%,transparent);
@@ -566,12 +634,6 @@ window.__ModuleLoader__.load({
   font-size: max(14px,.91rem) !important;
   line-height:1.65 !important;
   color: var(--dsw-alias-label-secondary,currentColor);
-}
-[data-dr-stage="notice"] div[data-text-interaction-source] {
-  border-inline-start:3px solid #cc933d;
-  padding:6px 12px;
-  background:color-mix(in srgb,#dd9e36 8%,transparent);
-  border-radius:0 8px 8px 0;
 }
 [data-dr-progress] {
   --progress-accent:color-mix(in srgb,#009c86 50%,var(--dsw-alias-label-primary,currentColor));
@@ -1101,7 +1163,9 @@ window.__ModuleLoader__.load({
     function arr(v) { return Array.isArray(v) ? v : [] }
 
     function parseCard(code, t) {
-      let raw = String(code || '').trim()
+      const source = String(code || '')
+      if (source.length > 131072) return { ok: false }
+      let raw = source.trim()
       if (!raw) return { ok: false }
       raw = raw.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim()
       let obj
@@ -1116,7 +1180,19 @@ window.__ModuleLoader__.load({
       }
       if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
         try {
+          // JSON escapes line breaks. Count decoded lines before mounting rich content.
+          let lines = 0
+          const pending = [obj]
+          while (pending.length) {
+            const value = pending.pop()
+            if (typeof value === 'string') lines += (value.match(/\n/g) || []).length
+            else if (value && typeof value === 'object') {
+              for (const child of Object.values(value)) pending.push(child)
+            }
+            if (lines > 1500) return { ok: false }
+          }
           const data = normalizeCard(obj)
+          if (lines + data.items.length + data.details.length + data.risks.length > 1500) return { ok: false }
           if (data.kind === 'chart' && (!data.items.length || data.items.some(item =>
             typeof item.label !== 'string' || !item.label.trim() || !Number.isFinite(item.value)
           ))) return { ok: false }
@@ -1168,6 +1244,8 @@ window.__ModuleLoader__.load({
         }
         return { side, text }
       }
+      if (kind === 'metrics' && row.ratio != null &&
+          (!Number.isFinite(row.ratio) || row.ratio < 0 || row.ratio > 1)) throw new RangeError('Invalid ratio')
       const label = row.label || row.key || row.name || row.title || (task ? String(index + 1).padStart(2, '0') : '')
       const value = row.value ?? row.text
       if (!scalar(value) || typeof label !== 'string' || (row.note != null && typeof row.note !== 'string')) throw new TypeError('Invalid label or value')
@@ -1259,6 +1337,14 @@ window.__ModuleLoader__.load({
       }
     }
 
+    function statusText(status, t) {
+      if (!status) return ''
+      const key = status === 'running' ? 'active' : status
+      return ['done','active','warn','blocked','todo'].includes(key) ? t('status.' + key) : String(status)
+    }
+    function ratioLabel(item) {
+      return typeof item.ratio === 'number' ? Number((item.ratio * 100).toFixed(6)) + '%' : ''
+    }
     function statusMeta(status) {
       switch (status) {
         case 'done': return { sym: '✓', color: toneColor('good') }
@@ -1304,11 +1390,18 @@ window.__ModuleLoader__.load({
       const columns = card.columns.slice()
       const reserved = new Set(['name', 'label', 'option', 'best', 'recommended', 'tone', 'cells'])
       const keys = new Set(columns)
-      let width = 0
+      if (keys.size !== columns.length) throw new TypeError('Duplicate comparison header')
+      // Bind positional cells first so later named fields cannot shift their meaning.
+      const width = card.items.reduce((n, row) =>
+        Math.max(n, (Array.isArray(row) ? row : row.cells)?.length || 0), 0)
+      while (columns.length < width) {
+        const key = t('dimension') + ' ' + (columns.length + 1)
+        if (keys.has(key)) throw new TypeError('Ambiguous generated column')
+        columns.push(key)
+        keys.add(key)
+      }
       for (const item of card.items) {
-        const cells = Array.isArray(item) ? item : item.cells
-        if (Array.isArray(cells)) width = Math.max(width, cells.length)
-        else if (typeof item === 'object') {
+        if (!Array.isArray(item)) {
           for (const key of Object.keys(item)) {
             if (!reserved.has(key) && !keys.has(key)) {
               keys.add(key)
@@ -1321,7 +1414,6 @@ window.__ModuleLoader__.load({
       if (card.items.length * Math.max(width, columns.length, 1) > 10000) {
         throw new RangeError('comparison too large')
       }
-      while (columns.length < width) columns.push(`${t('dimension')} ${columns.length + 1}`)
       const rows = card.items.map((item, i) => {
         const cells = Array.isArray(item) ? item : item.cells
         const name = typeof item === 'object' ? item.name ?? item.label ?? item.option : item
@@ -1329,7 +1421,12 @@ window.__ModuleLoader__.load({
           name: String(name ?? '') || `#${i + 1}`,
           best: item.best === true || item.recommended === true,
           cells: columns.map((key, j) => {
-            const value = Array.isArray(cells) ? cells[j] : Object.hasOwn(item, key) ? item[key] : null
+            const named = !Array.isArray(item) && Object.hasOwn(item, key) && key !== 'cells' ? item[key] : null
+            const positional = cells?.[j]
+            if (named != null && positional != null && named !== positional) {
+              throw new TypeError('Conflicting comparison values')
+            }
+            const value = positional ?? named
             return String(value ?? '—')
           }),
         }
@@ -1383,14 +1480,14 @@ window.__ModuleLoader__.load({
             h('span', { className: 'dr-metric-val' },
               rich(it.value ?? '—', `mv${i}`),
               it.unit ? h('span', { className: 'dr-metric-unit' }, String(it.unit)) : null),
-            it.delta ? h('span', { className: 'dr-delta' }, String(it.delta)) : null),
-          h('div', { className: 'dr-metric-label' }, rich(it.label ?? '', `ml${i}`)),
+            it.delta != null ? h('span', { className: 'dr-delta' }, String(it.delta)) : null),
+          h('div', { className: 'dr-metric-label' }, rich(it.label ?? '', `ml${i}`), ratio !== null ? ' · ' + ratioLabel(it) : null),
           ratio !== null ? h('div', { className: 'dr-bar' },
             h('div', { className: 'dr-bar-fill', style: { width: `${ratio * 100}%`, background: accent || 'var(--dr-brand)' } })) : null)
       }))
     }
 
-    function StepsList({ items }) {
+    function StepsList({ items, t }) {
       return h('div', { className: 'dr-steps' }, items.map((it, i) => {
         if (typeof it !== 'object' || it === null) it = { title: String(it) }
         const st = statusMeta(it.status)
@@ -1401,12 +1498,13 @@ window.__ModuleLoader__.load({
           h('div', { className: 'dr-step-body' },
             h('div', { className: 'dr-step-title' },
               h('span', null, rich(it.title ?? it.label ?? `步骤 ${i + 1}`, `st${i}`)),
+              it.status ? h('span', { className: 'dr-step-meta' }, statusText(it.status, t)) : null,
               it.meta ? h('span', { className: 'dr-step-meta' }, String(it.meta)) : null),
             (it.detail || it.note) ? h('div', { className: 'dr-step-detail' }, rich(it.detail ?? it.note, `sd${i}`)) : null))
       }))
     }
 
-    function FlowChain({ items }) {
+    function FlowChain({ items, t }) {
       return h('div', { className: 'dr-flow' }, items.flatMap((it, i) => {
         if (typeof it !== 'object' || it === null) it = { title: String(it) }
         const st = statusMeta(it.status)
@@ -1414,6 +1512,7 @@ window.__ModuleLoader__.load({
         if (i > 0) nodes.push(h('span', { key: `a${i}`, className: 'dr-flow-arrow' }, '→'))
         nodes.push(h('div', { key: `n${i}`, className: 'dr-flow-node', style: { '--dr-accent': st.color } },
           h('div', { style: { fontWeight: 600, fontSize: '12.5px', color: 'var(--dr-text)' } }, rich(it.title ?? it.label ?? '', `ft${i}`)),
+          it.status ? h('span', { className: 'dr-step-meta' }, statusText(it.status, t)) : null,
           it.meta ? h('span', { className: 'dr-step-meta' }, String(it.meta)) : null,
           it.detail ? h('div', { style: { fontSize: '11.5px', color: 'var(--dr-muted)', marginTop: '2px' } }, rich(it.detail, `fd${i}`)) : null))
         return nodes
@@ -1431,6 +1530,13 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'dr-pc' },
         renderCol(pros, t('pro'), '+', toneColor('good')),
         renderCol(cons, t('con'), '−', toneColor('bad')))
+    }
+
+    function LazyDetail({ title, text }) {
+      const [ready, setReady] = useState(false)
+      return h('details', { className:'dr-details', onToggle:e => { if (e.currentTarget.open) setReady(true) } },
+        h('summary', null, h('span', { className:'dr-chevron' }, '▸'), h('span', null, rich(title, 'dt'))),
+        ready ? h('div', { className:'dr-detail-block' }, h(PlainBody, { text })) : null)
     }
 
     function PlainBody({ text }) {
@@ -1456,10 +1562,13 @@ window.__ModuleLoader__.load({
             if (card.kind === 'article') {
               lines.push(it.heading + (it.time ? '  ' + it.time : ''))
               for (const point of it.points) lines.push('- ' + point)
-              if (full) for (const point of it.more || []) lines.push('- ' + point)
+              if (full && it.more?.length) {
+                if (it.caption) lines.push(it.caption)
+                for (const point of it.more) lines.push('- ' + point)
+              }
             } else if (card.kind === 'chart') lines.push(`${it.label}: ${it.value}${card.unit}`)
-            else if (card.kind === 'metrics') lines.push(`${it.label ? it.label + ': ' : ''}${it.value}${it.unit ? it.unit : ''}${it.delta ? ` (${it.delta})` : ''}`)
-            else if (card.kind === 'steps' || card.kind === 'flow') lines.push(`${it.title || it.label || ''}${it.meta ? ` [${it.meta}]` : ''}${it.detail ? ` — ${it.detail}` : ''}`)
+            else if (card.kind === 'metrics') lines.push(`${it.label ? it.label + ': ' : ''}${it.value}${it.unit ? it.unit : ''}${it.delta != null ? ` (${it.delta})` : ''}${ratioLabel(it) ? ' · ' + ratioLabel(it) : ''}`)
+            else if (card.kind === 'steps' || card.kind === 'flow') lines.push(`${it.title || it.label || ''}${it.status ? ' [' + statusText(it.status, t) + ']' : ''}${it.meta ? ` [${it.meta}]` : ''}${it.detail ? ` — ${it.detail}` : ''}`)
             else if (card.kind === 'proscons') lines.push(`${t(it.side)}: ${it.text}`)
             else lines.push(`${it.label ? it.label + ': ' : ''}${it.value}${it.note ? `（${it.note}）` : ''}`)
           } else lines.push(String(it))
@@ -1490,7 +1599,9 @@ window.__ModuleLoader__.load({
         clearTimeout(copyTimer.current)
         clearTimeout(followTimer.current)
       }, [])
-      const parsed = useMemo(() => parseCard(props.code, t), [props.code, props.localeId])
+      // Avoid reparsing incomplete JSON on every stream chunk.
+      const settledCode = props.streaming && !String(props.code || '').trimEnd().endsWith('}') ? null : props.code
+      const parsed = useMemo(() => parseCard(settledCode, t), [settledCode, props.localeId])
 
       const copyLabel = mode => copyState === mode + ':ok' ? t('copied') :
         copyState === mode + ':fail' ? t('copyFail') : t(mode)
@@ -1529,8 +1640,8 @@ window.__ModuleLoader__.load({
         case 'decision': body = h(TaskRows, { items: card.items }); break
         case 'chart': body = h(BarChart, { card }); break
         case 'metrics': body = h(MetricsGrid, { items: card.items }); break
-        case 'steps': body = h(StepsList, { items: card.items }); break
-        case 'flow': body = h(FlowChain, { items: card.items }); break
+        case 'steps': body = h(StepsList, { items: card.items, t }); break
+        case 'flow': body = h(FlowChain, { items: card.items, t }); break
         case 'proscons': body = h(ProsCons, { items: card.items, t }); break
         default: body = h(SummaryList, { items: card.items })
       }
@@ -1582,11 +1693,7 @@ window.__ModuleLoader__.load({
           h('strong', null, '⚠ ' + t('risks')),
           card.risks.map((risk, i) => h('div', { key: i }, rich(risk, 'risk' + i)))) : null,
         body,
-        card.details.map((d, i) => h('details', { key: i, className: 'dr-details' },
-          h('summary', null,
-            h('span', { className: 'dr-chevron' }, '▸'),
-            h('span', null, rich(d.title || `${t('details')} ${i + 1}`, `dt${i}`))),
-          h('div', { className: 'dr-detail-block' }, h(PlainBody, { text: d.body })))),
+        card.details.map((d, i) => h(LazyDetail, { key:i, title:d.title || t('details') + ' ' + (i+1), text:d.body })),
         card.followups.length ? h('div', { className: 'dr-followups' },
           h('span', { className: 'dr-followup-label' }, t('followup.label')),
           card.followups.map((q, i) => h('button', {
@@ -1621,8 +1728,15 @@ window.__ModuleLoader__.load({
         React.useLayoutEffect(() => {
           if (!open) return
           const box = pop.current, btn = trigger.current
-          box.popover = 'manual'
-          box.showPopover()
+          let native = false
+          if (typeof box.showPopover === 'function' && typeof box.hidePopover === 'function') {
+            try {
+              box.popover = 'manual'
+              box.showPopover()
+              native = true
+            } catch { box.removeAttribute('popover') }
+          }
+          if (!native) box.style.zIndex = '1000'
           const place = () => {
             const r = btn.getBoundingClientRect()
             if (!r.width || r.bottom < 0 || r.top > innerHeight) return close()
@@ -1639,19 +1753,19 @@ window.__ModuleLoader__.load({
           }
           place()
           box.querySelector('button:not(:disabled)')?.focus({ preventScroll:true })
-          const observer = new ResizeObserver(place)
-          observer.observe(btn)
+          const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(place) : null
+          observer?.observe(btn)
           window.addEventListener('resize',place)
           document.addEventListener('scroll',place,true)
           document.addEventListener('pointerdown',outside,true)
           document.addEventListener('focusin',outside,true)
           return () => {
-            observer.disconnect()
+            observer?.disconnect()
             window.removeEventListener('resize',place)
             document.removeEventListener('scroll',place,true)
             document.removeEventListener('pointerdown',outside,true)
             document.removeEventListener('focusin',outside,true)
-            if (box.matches(':popover-open')) box.hidePopover()
+            if (native && box.isConnected) box.hidePopover()
           }
         }, [open])
         return h(React.Fragment, null,
@@ -1684,7 +1798,7 @@ window.__ModuleLoader__.load({
         const seqRef = useRef(0)
 
         const loading = !snap || snap.status !== 'ready' || !snap.value
-        const writable = !loading && snap.writable !== false
+        const writable = !loading && snap.writable !== false && (typeof form.mutate === 'function' || typeof form.set === 'function')
         const val = snap?.value || {}
         // Optimistic preview of the latest click; always superseded by committed snap.value.
         const effective = pendingLevel || (val.enabled === false ? 'off' : (val.level || 'balanced'))
@@ -1707,8 +1821,15 @@ window.__ModuleLoader__.load({
           ]
           Promise.resolve().then(async () => {
             if (typeof form.mutate === 'function') return form.mutate(ops)
-            if (await form.set('level', targetLevel) === false) return false
-            return form.set('enabled', targetEnabled)
+            const previous = val.level || 'balanced'
+            const changed = previous !== targetLevel
+            if (changed && await form.set('level', targetLevel) === false) return false
+            if ((val.enabled !== false) === targetEnabled) return true
+            try {
+              if (await form.set('enabled', targetEnabled) !== false) return true
+            } catch { /* Restore the first write when a legacy host rejects the second. */ }
+            if (changed && form.getSnapshot()?.value?.level === targetLevel) await form.set('level', previous)
+            return false
           })
             .then((ok) => {
               if (seq !== seqRef.current) return
@@ -1777,7 +1898,11 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots', 'configForms', 'locale'],
       apply(ctx) {
-        const form = ctx.configForms.get('dense-reply')
+        let form
+        try {
+          const candidate = ctx.configForms?.get?.('dense-reply')
+          if (typeof candidate?.getSnapshot === 'function' && typeof candidate.subscribe === 'function') form = candidate
+        } catch { /* A missing settings schema must not prevent fence registration. */ }
         ctx.effect(() => {
           const style = document.createElement('style')
           style.setAttribute('data-dsh-dense-reply', '1')
@@ -1800,7 +1925,7 @@ window.__ModuleLoader__.load({
           }, FenceLayer))
         }
 
-        const Dock = makeDensityDock(form, ctx.locale)
+        const Dock = form ? makeDensityDock(form, ctx.locale) : () => null
         ctx.slots.inject('conversation.composer.dock', () => ctx.slots.register({
           name: 'conversation.composer.dock',
           id: 'dense-reply-dock',

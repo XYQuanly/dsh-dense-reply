@@ -66,10 +66,10 @@ export function readSettings(ctx, rawConfig) {
 }
 
 // Keep one stable prefix across turns. DSH keeps prior section revisions in history.
-const CORE = `每轮结合上下文判断主目标，不输出分类。遵循用户指定格式和详略。材料足够时直接回答，包括依据给定资料核查，不调用工具。需要实际执行、外部查证时正常使用工具，按实报结果。风险、失败和未验证项常显。
-按用户语言作答。工具间播报用一句白话讲动作和目的，省略路径和术语。闲聊自然，其余结论先行，免寒暄与重复。查值只答所问字段和单位，明确要求才计算衍生值。成品直接交付，勿添加未给的原因、日期或承诺。讲解举一例，调研标来源和局限，决策先给推荐与取舍。对比用表。`
+const CORE = `每轮结合上下文判断主目标，不输出分类。遵循用户指定格式和详略。材料足够时直接回答，核查所给资料无需工具。需要实际执行、外部查证时正常使用工具，按实报结果。风险、失败和未验证项常显。
+按用户语言作答。工具间播报用一句白话讲动作和目的，省略路径和术语。闲聊自然，其余结论先行，免寒暄与重复。查值只答所问字段和单位，明确要求才计算衍生值。成品直接交付，勿添加未给的原因、日期或承诺。讲解举一例，调研标来源和局限，决策先给推荐与取舍。未指定格式时对比可用表。`
 
-const ARTICLE = `整篇长文或口播稿解读默认只给以下 dense 围栏。区分作者主张与事实，评价论证。短标题，lead一句。按观点分节，每节一句要点，证据入more。time只填原文播放时间码，无则省略。
+const ARTICLE = `未指定格式时，整篇长文或口播稿解读默认用 dense。区分作者主张与事实，评价论证。短标题，lead一句。按观点分节，每节一句要点，证据入more。time只填原文播放时间码，无则省略。
 \`\`\`dense
 {"kind":"article","title":"主旨","lead":"核心判断","items":[{"heading":"观点","time":"mm:ss–mm:ss","points":["短判断"],"more":["依据"]}],"risks":["限制"]}
 \`\`\``
@@ -80,7 +80,7 @@ const CARDS = `交付result、诊断diagnosis、决策decision可用以下 dense
 \`\`\``
 
 const CHECK = `操作或排障选一条路径，写必要动作与检查点，末尾给验收。限时流程只列时间表和验收。
-普通 Markdown 讲解、分析、方案、教程或排查预计超过300字，首行用 ## 具体主题，接一句结论，用 ### 小标题分节、短段和**加粗重点**。短答、指定格式、成品和卡片不加外层标题。
+普通 Markdown 长答超过300字，首行用 ## 具体主题，接一句结论，用 ### 小标题分节、短段和**加粗重点**。短答、指定格式、成品和卡片不加外层标题。
 只问能否断定原因时严格一行，不超过80字，只给判断与关键缺证，不展开排查。通知未给原因直接省略。`
 
 // The optional catalogue is a preference, never a classifier or an extra model call.
@@ -93,26 +93,40 @@ const LEVEL_RULES = {
   visual: '突出层次和比较关系。',
 }
 
+// DSH records a replacement reminder for each changed section. Keep the
+// catalogue, examples and private custom text out of unrelated mode changes.
+const BASE = [CORE, ARTICLE, CARDS, CHECK].join('\n')
+const sections = [
+  [SECTION_NAME, () => BASE],
+  [SECTION_NAME + ':mode', ({ level }) => {
+    const rule = Object.hasOwn(LEVEL_RULES, level) ? LEVEL_RULES[level] : LEVEL_RULES.balanced
+    return level === 'auto' || level === 'visual' ? VISUAL + '\n' + rule : rule
+  }],
+  [SECTION_NAME + ':custom', ({ customInstruction }) =>
+    customInstruction ? '用户附加风格要求：' + customInstruction : ''],
+]
+
 export function buildPrompt(settings) {
   if (!settings.enabled) return ''
-  const level = LEVELS.includes(settings.level) ? settings.level : 'balanced'
-  const catalogue = level === 'auto' || level === 'visual' ? VISUAL : ''
-  const custom = settings.customInstruction ? '用户附加风格要求：' + settings.customInstruction : ''
-  return [CORE, ARTICLE, CARDS, catalogue, LEVEL_RULES[level], CHECK, custom].filter(Boolean).join('\n')
+  return sections.map(([, get]) => get(settings)).filter(Boolean).join('\n')
 }
 
 export function apply(ctx, config) {
   const read = () => readSettings(ctx, config)
 
-  // Register the style instruction as a live prompt section; volatile changes apply
-  // on the next model assembly without remounting the plugin.
   ctx.inject(['systemPrompt'], (child) => {
-    child.effect(() => child.systemPrompt.section({
-      name: SECTION_NAME,
-      order: 10150,
-      interpolate: false,
-      text: context => context?.session?.header?.origin === 'subagent' ? '' : buildPrompt(read()),
-    }), 'dense-reply: prompt section')
+    sections.forEach(([name, get], index) => {
+      child.effect(() => child.systemPrompt.section({
+        name,
+        order: 10150 + index,
+        interpolate: false,
+        text(context) {
+          if (context?.session?.header?.origin === 'subagent') return ''
+          const settings = read()
+          return settings.enabled ? get(settings) : ''
+        },
+      }), name)
+    })
   })
 
   // Opt into Settings page form projection (all fields are volatile, so no restart).

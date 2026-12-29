@@ -66,14 +66,14 @@ test('followup works with draft-only actions and never submits', async () => {
   assert.equal(draft, 'why')
 })
 test('live prompt honors config changes and off', () => {
-  let section
+  const sections = []
   const config = { level: 'balanced', customInstruction: 'XYZ' }
   apply({ inject([name], fn) {
-    if (name === 'systemPrompt') fn({ effect: f => f(), systemPrompt: { section(s) { section = s } } })
+    if (name === 'systemPrompt') fn({ effect: f => f(), systemPrompt: { section(s) { sections.push(s) } } })
   } }, config)
-  assert.match(section.text(), /XYZ/)
+  assert.match(sections.map(s=>s.text()).join(''), /XYZ/)
   config.enabled = false
-  assert.equal(section.text(), '')
+  assert.equal(sections.map(s=>s.text()).join(''), '')
 })
 test('stale insertion preserves the draft and copies the suggestion', async () => {
   let draft = 'existing'
@@ -118,20 +118,21 @@ test('all-zero chart and invalid chart data', () => {
   assert.match(chart('unknown').text, /"unknown"/)
 })
 test('/dense auto saves the selection and updates the live prompt', async () => {
-  let command, section
+  let command
+  const sections = []
   const config = { enabled: false, customInstruction: 'keep' }
   apply({
     fiber: { entry: {} },
     get: () => ({ edit: (_, fn) => Object.assign(config, fn(config)) }),
     inject([name], fn) {
       if (name !== 'settings') fn({ effect: f => f(),
-        commands: { register(c) { command = c } }, systemPrompt: { section(s) { section = s } } })
+        commands: { register(c) { command = c } }, systemPrompt: { section(s) { sections.push(s) } } })
     },
   }, config)
   assert.equal((await command.handler({ rawInput: 'auto' })).kind, 'success')
   assert.deepEqual(config, { enabled: true, level: 'auto', customInstruction: 'keep' })
-  assert.match(section.text(), /当前档位：自动/)
-  assert.match(section.text(), /chart/)
+  assert.match(sections.map(s=>s.text()).join(''), /当前档位：自动/)
+  assert.match(sections.map(s=>s.text()).join(''), /chart/)
 })
 
 for (const kind of ['result', 'diagnosis', 'decision']) {
@@ -254,19 +255,19 @@ test('missing host schema must not register a partial schema', async () => {
   assert.equal(readSettings({}, { customInstruction: '🚀'.repeat(801) }).customInstruction, '🚀'.repeat(800))
 })
 test('delegated prompts are empty and all dense examples are real cards', () => {
-  let section
+  const sections = []
   apply({ inject([name], fn) {
-    if (name === 'systemPrompt') fn({ effect: f => f(), systemPrompt: { section(s) { section = s } } })
+    if (name === 'systemPrompt') fn({ effect: f => f(), systemPrompt: { section(s) { sections.push(s) } } })
   } }, {})
   const context = origin => ({ session: { header: { origin } } })
-  assert.equal(section.text(context('subagent')), '')
+  assert.equal(sections.map(s=>s.text(context('subagent'))).join(''), '')
   for (const level of ['compact', 'balanced', 'auto', 'visual']) {
     const prompt = buildPrompt({ enabled: true, level })
     const examples = [...prompt.matchAll(/```dense\s*([^\x60]+)```/g)]
     assert.deepEqual(examples.map(m => JSON.parse(m[1]).kind), ['article', 'result'])
     for (const [, code] of examples) assert.equal(render(code).nodes[0].type, 'section')
   }
-  assert.match(section.text(context('user')), /主目标/)
+  assert.match(sections.map(s=>s.text(context('user'))).join(''), /主目标/)
 })
 test('supported aliases preserve content in the card and clipboard', async () => {
   for (const [kind, row, parts] of [
@@ -319,4 +320,77 @@ test('English copy follows the card locale including inferred headers', async ()
   const card = render({kind:'proscons', items:[{type:'con',text:'risk'}]}, null, false, 'en-US')
   await card.click('dr-iconbtn')
   assert.equal(card.copied,'Cons: risk')
+})
+
+test('mixed compare retains named cells in either order, rejecting ambiguous collisions', async () => {
+  const a = {name:'A',cells:[5],status:'draft'}
+  const b = {name:'B',Price:7,status:'ready'}
+  for (const items of [[a,b],[b,a]]) {
+    const card = render({kind:'compare',columns:['Price'],items})
+    assert.match(card.text,/draft/)
+    await card.click('dr-iconbtn')
+    assert.match(card.copied,/A \| 5 \| draft/)
+    assert.match(card.copied,/B \| 7 \| ready/)
+  }
+  for (const columns of [['Price'],['Price','Price']]) {
+    const conflict = {kind:'compare',columns,items:[{...a,Price:9}]}
+    const card = render(conflict)
+    await card.click('dr-iconbtn')
+    assert.equal(card.copied, JSON.stringify(conflict))
+  }
+  const extra = render({kind:'compare',items:[{name:'A',cells:[0,false],stage:'draft'}]})
+  await extra.click('dr-iconbtn')
+  assert.match(extra.copied,/A \| 0 \| false \| draft/)
+})
+test('article full copy includes evidence headings but not suggested actions', async () => {
+  const card = render({kind:'article',title:'a',items:['One','Two'].map(c=>({
+    heading:'H',points:['p'],caption:c,more:['evidence']
+  })),followups:['send this']})
+  await card.nodes.find(n=>n.props?.['data-copy']==='full').props.onClick()
+  assert.match(card.copied,/One.*evidence.*Two.*evidence/s)
+  assert.doesNotMatch(card.copied,/send this/)
+})
+test('step and flow statuses have visible and copied text in both locales', async () => {
+  for (const kind of ['steps','flow']) for (const [locale,label] of [['zh','警告'],['en','Warning']]) {
+    const card=render({kind,items:[{title:'X',status:'warn'}]},null,false,locale)
+    assert.ok(card.text.includes(label))
+    await card.click('dr-iconbtn')
+    assert.ok(card.copied.includes(label))
+  }
+})
+test('metric delta zero and numeric ratios survive copy and display', async () => {
+  const card=render({kind:'metrics',items:[{value:8,delta:0,ratio:.25}]})
+  assert.match(card.text,/0.*25%/)
+  await card.click('dr-iconbtn')
+  assert.match(card.copied,/\(0\).*25%/)
+})
+test('oversized source or expanded details retain exact source without building rows', async () => {
+  for (const body of ['x'.repeat(132000),'Line\n'.repeat(2000)]) {
+    const raw=JSON.stringify({items:['x'],details:[body]})
+    const card=render(raw)
+    assert.ok(card.nodes.some(n=>n.props?.['data-copy']==='source'))
+    await card.click('dr-iconbtn')
+    assert.equal(card.copied,raw)
+  }
+})
+
+test('switching modes changes only the small variable section and off clears every section', () => {
+  const sections = []
+  const config = { level:'balanced', customInstruction:'x'.repeat(800) }
+  apply({inject([name], fn) {
+    if (name==='systemPrompt') fn({effect:f=>f(),systemPrompt:{section:s=>sections.push(s)}})
+  }},config)
+  const read = () => sections.map(s=>s.text())
+  const initial = read()
+  assert.equal(new Set(sections.map(s=>s.name)).size,3)
+  for (const level of ['compact','auto','visual','balanced']) {
+    config.level = level
+    const current = read()
+    assert.equal(current[0],initial[0])
+    assert.equal(current[2],initial[2])
+    assert.ok(Buffer.byteLength(current[1]) < 470)
+    assert.equal(current.filter(Boolean).join('\n'),buildPrompt({...config,enabled:true}))
+  }
+  config.enabled = false
+  assert.ok(read().every(s=>!s))
 })

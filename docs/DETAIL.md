@@ -1,4 +1,4 @@
-## Dense replies 1.0.0
+## Dense replies 1.0.1
 
 Dense replies organizes answers around the current goal: conclusions first, compact sections, expandable evidence, and clearer typography for long replies. While a task runs, a pinned progress card collects brief updates and native DSH activity in one place.
 
