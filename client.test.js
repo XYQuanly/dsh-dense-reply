@@ -180,3 +180,17 @@ test('prompt keeps explicit user formats and verification ahead of shortcuts', (
   }
   assert.equal(buildPrompt({ enabled: false, customInstruction: 'CUSTOM' }), '')
 })
+
+test('article keeps section hierarchy, evidence and risk copy boundaries', async () => {
+  const data = {kind:'article', title:'Analysis', risks:['Caution'], items:[
+    {heading:'Key finding',points:['Visible'],more:['Extra evidence']}]}
+  const card = render(data)
+  for (const type of ['h2','h3','details']) assert.ok(card.nodes.some(n => n.type === type))
+  await card.click('dr-iconbtn')
+  assert.match(card.copied, /Caution/)
+  assert.doesNotMatch(card.copied, /Extra evidence/)
+  await card.nodes.find(n => n.props?.['data-copy']==='full').props.onClick()
+  assert.match(card.copied, /Extra evidence/)
+  data.items[0].points = 'malformed'
+  assert.ok(render(data).text.includes('malformed'))
+})

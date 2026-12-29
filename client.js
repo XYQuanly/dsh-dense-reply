@@ -7,7 +7,7 @@ window.__ModuleLoader__.load({
 
     const DICTS = {
       zh: {
-        'tag.result': '工作成果', 'tag.diagnosis': '故障诊断', 'tag.decision': '方案决策', 'risks': '风险与限制', 'brief': '复制摘要', 'full': '复制全文',
+        'tag.article': '长文解读', 'tag.result': '工作成果', 'tag.diagnosis': '故障诊断', 'tag.decision': '方案决策', 'risks': '风险与限制', 'brief': '复制摘要', 'full': '复制全文',
         'tag.chart': '数据对比', 'level.auto': '自动', 'theme': '卡片主题', 'system': '跟随', 'paper': '纸白', 'ink': '墨夜',
         'tag.summary': '要点速览', 'tag.kv': '要点', 'tag.compare': '方案对比', 'tag.metrics': '核心指标',
         'tag.steps': '执行步骤', 'tag.flow': '流程', 'tag.proscons': '利弊分析',
@@ -20,7 +20,7 @@ window.__ModuleLoader__.load({
         'followup.label': '追问：', 'draftFilled': '已填入输入框', 'draftFilledHint': '填入输入框，确认后发送',
       },
       en: {
-        'tag.result': 'Result', 'tag.diagnosis': 'Diagnosis', 'tag.decision': 'Decision', 'risks': 'Risks & limits', 'brief': 'Copy summary', 'full': 'Copy all',
+        'tag.article': 'Analysis', 'tag.result': 'Result', 'tag.diagnosis': 'Diagnosis', 'tag.decision': 'Decision', 'risks': 'Risks & limits', 'brief': 'Copy summary', 'full': 'Copy all',
         'tag.chart': 'Bar chart', 'level.auto': 'Auto', 'theme': 'Card theme', 'system': 'System', 'paper': 'Paper', 'ink': 'Ink',
         'tag.summary': 'Key takeaways', 'tag.kv': 'Key points', 'tag.compare': 'Comparison', 'tag.metrics': 'Metrics',
         'tag.steps': 'Steps', 'tag.flow': 'Flow', 'tag.proscons': 'Pros & cons',
@@ -69,6 +69,50 @@ window.__ModuleLoader__.load({
     }
     const useTheme = () => useSyncExternalStore(subscribeTheme, () => theme)
 
+    // The native path keeps DSH in charge of selection, Markdown, files, and copy.
+    // Only completed assistant body blocks carry this source marker in 0.4.0-rc.1.
+    const READING_CSS = `
+[data-chat-flow-kind="assistant-step"]:not([data-chat-group-part="reasoning"])
+  div[data-text-interaction-source]:not([data-markdown-variant]):not(:has([data-markdown-variant="compact"])) {
+  --dr-ink: var(--dsw-alias-label-primary, currentColor);
+  --dr-em: color-mix(in srgb, var(--dr-ink) 46%, #009e95);
+  & > :is(h1,h2,h3,h4,p,ul,ol,blockquote) {
+    max-inline-size: 48rem;
+    overflow-wrap: anywhere;
+  }
+  & > :is(p,ul,ol), & > :is(ul,ol) > li, & > :is(ul,ol) > li > p, & > blockquote > p {
+    font-size: max(1rem, 16px);
+    line-height: 1.82;
+  }
+  & > :is(h1,h2,h3,h4) {
+    line-height: 1.4;
+    font-weight: 700;
+    margin-block: 1.25em .46em;
+    text-wrap: balance;
+    color: var(--dr-ink);
+  }
+  & > :is(h1,h2) { font-size: clamp(24px, 1.8rem, 32px); }
+  & > :is(h1,h2):first-child { margin-top: 0; }
+  & > :is(h3,h4) { font-size: max(1.28rem, 20px); }
+  & > :is(h3,h4)::before {
+    content: ""; display:inline-block; width:4px; height:.9em; margin-right:.55em;
+    border-radius:2px; vertical-align:-.05em; background:var(--dr-em);
+  }
+  & > :is(ul,ol) > li { margin-block: .5em; }
+  & > :is(ul,ol) > li::marker { color: var(--dr-em); font-weight: 700; }
+  & > p > strong, & > :is(ul,ol) > li > strong, & > :is(ul,ol) > li > p > strong {
+    color: var(--dr-em); font-weight: 700;
+  }
+  & > :is(h1,h2):first-child + p {
+    color: var(--dr-ink); background: color-mix(in srgb,var(--dr-em) 10%,transparent);
+    border-inline-start: 4px solid var(--dr-em);
+    border-radius: 0 8px 8px 0; padding: .7em 1em; font-size: max(1.07rem,17px);
+  }
+  & > p:has(> strong:only-child):has(+ :is(ul,ol)) > strong:only-child {
+    color: var(--dr-ink); font-size: 1.2em;
+  }
+}
+`
     const CSS_TEXT = `
 .dr-card, .dr-dock, .dr-skeleton {
   --dr-brand: #488e89;
@@ -291,6 +335,37 @@ window.__ModuleLoader__.load({
   .dr-task-row { grid-template-columns: 1fr; gap: 2px; }
   .dr-table td:first-child { min-width: 6em; }
 }
+.dr-card[data-dense-kind="article"] {
+  --focus: color-mix(in srgb, var(--dr-brand) 68%, var(--dr-text));
+  padding: clamp(14px, 3%, 30px); line-height: 1.75; font-size: 16px;
+}
+[data-dense-kind="article"] .dr-head { gap: 10px; margin-bottom: 16px; }
+[data-dense-kind="article"] .dr-title {
+  margin: 4px 0 0; order: 3; flex: 1 0 100%; font-size: clamp(22px, 3.5cqi, 30px);
+  font-weight: 720; line-height: 1.38; text-wrap: balance;
+}
+[data-dense-kind="article"] .dr-lead {
+  font-size: 17px; font-weight: 450; line-height: 1.75; padding: 12px 16px;
+  background: color-mix(in srgb, var(--dr-brand) 10%, var(--dr-surface));
+  border-inline-start: 4px solid var(--focus); border-radius: 0 8px 8px 0;
+}
+[data-dense-kind="article"] .dr-strong { color: var(--focus); font-weight: 700; }
+.dr-chapter { padding: 20px 0; }
+.dr-chapter:last-child { padding-bottom: 0; }
+.dr-chapter + .dr-chapter { border-top: 1px solid var(--dr-border); }
+.dr-chapter h3 { display:flex; gap:12px; flex-wrap:wrap; align-items:baseline; line-height:1.45; font-size:21px; font-weight:700; margin:0 0 9px; }
+.dr-chapter h3 span:first-child { color:var(--focus); font:600 16px ui-monospace,monospace; }
+.dr-chapter small { margin-left:auto; font: 13px ui-monospace,monospace; color:var(--dr-muted); }
+.dr-chapter ul { margin:0; padding:0 0 0 1.25em; }
+.dr-chapter li { padding-left:3px; margin:5px 0; }
+.dr-chapter li::marker { color:var(--focus); }
+.dr-chapter summary { cursor:pointer; font-size:14px; color:var(--dr-muted); margin-top:10px; }
+.dr-chapter details ul { font-size:15px; color:var(--dr-text); background:var(--dr-surface-sub); padding:9px 14px 9px 32px; border-radius:8px; }
+@container (max-width: 460px) {
+  .dr-chapter h3 { font-size:19px; gap:6px; }
+  .dr-chapter small { flex-basis:100%; }
+  [data-dense-kind="article"] .dr-lead { padding:10px; font-size:16px; }
+}
 @media (prefers-reduced-motion: reduce) {
   .dr-dot-pulse { animation: none; }
 
@@ -342,7 +417,7 @@ window.__ModuleLoader__.load({
         __proto__: null,
         summary: 'summary', kv: 'kv', points: 'summary', verdict: 'summary',
         compare: 'compare', comparison: 'compare', table: 'compare',
-        result: 'result', diagnosis: 'diagnosis', decision: 'decision',
+        article: 'article', result: 'result', diagnosis: 'diagnosis', decision: 'decision',
         chart: 'chart', bar: 'chart',
         metrics: 'metrics', metric: 'metrics', kpi: 'metrics',
         steps: 'steps', step: 'steps', todo: 'steps',
@@ -381,6 +456,14 @@ window.__ModuleLoader__.load({
           [it.label, it.note].every(v => v == null || typeof v === 'string'))
         if (!items.length || !items.every(validRow)) throw new TypeError('Invalid task rows')
       }
+      if (kind === 'article') {
+        const lines = list => Array.isArray(list) && list.length && list.every(v => typeof v === 'string' && v.trim())
+        if (!obj.title || !items.length || items.some(row => typeof row.heading !== 'string' ||
+            !lines(row.points) || (row.more != null && !lines(row.more)) ||
+            [row.time, row.caption].some(v => v != null && typeof v !== 'string'))) {
+          throw new TypeError('Invalid article')
+        }
+      }
       const visibleRisks = new Set(risks)
       const details = []
       for (const d of arr(obj.details || obj.notes)) {
@@ -412,6 +495,17 @@ window.__ModuleLoader__.load({
         case 'warn': case 'blocked': return { sym: '!', color: toneColor('warn') }
         default: return { sym: '○', color: 'var(--dsw-alias-label-secondary)' }
       }
+    }
+
+    function Article({ items, t }) {
+      const list = lines => h('ul', null, lines.map((line, i) => h('li', { key: i }, rich(line, 'p' + i))))
+      return items.map((row, i) => h('section', { key: i, className: 'dr-chapter' },
+        h('h3', null, h('span', null, String(i + 1).padStart(2, '0')), row.heading,
+          row.time ? h('small', null, row.time) : null),
+        list(row.points),
+        row.more?.length ? h('details', null,
+          h('summary', null, row.caption || t('details'), ' · ', row.more.length),
+          list(row.more)) : null))
     }
 
     function TaskRows({ items }) {
@@ -594,7 +688,11 @@ window.__ModuleLoader__.load({
       } else {
         for (const it of card.items) {
           if (it && typeof it === 'object') {
-            if (card.kind === 'chart') lines.push(`${it.label}: ${it.value}${card.unit}`)
+            if (card.kind === 'article') {
+              lines.push(it.heading + (it.time ? '  ' + it.time : ''))
+              for (const point of it.points) lines.push('- ' + point)
+              if (full) for (const point of it.more || []) lines.push('- ' + point)
+            } else if (card.kind === 'chart') lines.push(`${it.label}: ${it.value}${card.unit}`)
             else if (card.kind === 'metrics') lines.push(`${it.label ?? ''}: ${pickField(it, ['value'], '')}${it.unit ? it.unit : ''}${it.delta ? ` (${it.delta})` : ''}`)
             else if (card.kind === 'steps' || card.kind === 'flow') lines.push(`${it.title || it.label || ''}${it.meta ? ` [${it.meta}]` : ''}${it.detail ? ` — ${it.detail}` : ''}`)
             else if (card.kind === 'proscons') lines.push(`${it.side === 'con' ? '缺点' : '优点'}: ${it.text || it.value || ''}`)
@@ -643,6 +741,7 @@ window.__ModuleLoader__.load({
       const renderKind = card.kind
       let body = null
       switch (renderKind) {
+        case 'article': body = h(Article, { items: card.items, t }); break
         case 'compare': body = h(CompareTable, { card, t }); break
         case 'result':
         case 'diagnosis':
@@ -684,9 +783,9 @@ window.__ModuleLoader__.load({
       return h('section', { className: 'dr-card', 'data-dr-theme': theme, 'data-dense-kind': card.kind },
         (card.title || card.kind) ? h('div', { className: 'dr-head' },
           h('span', { className: 'dr-tag' }, t(`tag.${card.kind}`)),
-          card.title ? h('span', { className: 'dr-title' }, rich(card.title, 'title')) : null,
+          card.title ? h(card.kind === 'article' ? 'h2' : 'span', { className: 'dr-title' }, rich(card.title, 'title')) : null,
           h('div', { className: 'dr-head-right' },
-            (card.details.length ? ['brief', 'full'] : ['copy']).map(mode => h('button', {
+            (card.details.length || (card.kind === 'article' && card.items.some(it => it.more?.length)) ? ['brief', 'full'] : ['copy']).map(mode => h('button', {
               key: mode, type: 'button', className: 'dr-iconbtn', 'data-copy': mode,
               onClick: async () => {
                 try {
@@ -805,7 +904,7 @@ window.__ModuleLoader__.load({
         ctx.effect(() => {
           const style = document.createElement('style')
           style.setAttribute('data-dsh-dense-reply', '1')
-          style.textContent = CSS_TEXT
+          style.textContent = CSS_TEXT + READING_CSS
           document.head.appendChild(style)
           return () => { style.remove() }
         }, 'dense-reply: styles')
