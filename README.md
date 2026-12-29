@@ -13,7 +13,7 @@
 - 点击「查看执行详情」可按时间顺序展开播报、分析和 DSH 工具记录，原生控件仍可使用。条数按播报和原生记录组计数，不含计时栏。提问、审批、计划确认和输入控件保留在原位。完成后可用 DSH 的步骤开关查看工作过程。关闭回复密度会移除进度界面，恢复原有消息。
 - 橙色提醒优先保留问句、明确要求用户确认、任务无法继续和删除或覆盖文件等风险操作。工具仍在运行时，普通排查中的“异常”“失败”等词不会单独触发提醒。规则识别可能漏判或误判。最后一条已结束的回复不折叠。多段与结构化回复保留原样。
 - 功能依赖 DSH 0.4.0-rc.1 的聊天节点标记。原生「仅最终回答」隐藏的节点不会被强制显示。标记不足时保留原生显示。使用系统的减少动态效果选项可关闭波形动画。
-- 在源码目录直接打开 [交互预览](progress-preview.html)，使用合成示例和真实插件客户端。运行 `python tools/check_progress.py` 检查开关、原文、提醒和中断。可传入单轮会话的本地 `session.v4.jsonl.zstd` 路径做回放，需要 Python 3.14。回放仅使用公开回复文本和工具调用标记，不复现工具执行或桌面端完整渲染树。
+- 在源码目录直接打开 [交互预览](progress-preview.html)，使用合成示例和真实插件客户端。运行 `python tools/check_progress.py` 检查开关、原文、提醒和中断。可传入单轮会话的本地 `session.v4.jsonl.zstd` 路径做回放，需要 Python 3.14。回放只读取所选回合的助手回复文本和工具调用标记，不复现工具执行或桌面端完整渲染树。
 
 ## v0.4.2
 
@@ -111,8 +111,9 @@
 ### 方式一：本地目录安装（本仓库已在本机时）
 通过 DSH 界面 **插件（Plugins）→ 添加插件（Add plugin）** 选择本目录 `dsh-dense-reply`，或在对话中让 Agent 调用 `plugin_manager`（`install_bundle`，target 填本目录绝对路径）。
 
-### 方式二：从 GitHub 安装（私人仓库需先克隆到本地）
-这是私人仓库，直接通过 DSH 在线拉取需要认证；最稳妥的方式是先 clone 再本地安装：
+### 方式二：从 GitHub 克隆后安装
+
+在准备存放插件的目录运行以下命令。仓库为私有时，先用有读取权限的 GitHub 账号配置好 Git 凭据；仓库公开后，同一条 HTTPS 克隆命令无需私库凭据。不要把访问令牌写进命令、URL 或配置示例。
 
 ```bash
 git clone https://github.com/XYQuanly/dsh-dense-reply.git
@@ -128,6 +129,8 @@ dsh plugin --profile desktop add ./dsh-dense-reply
 
 ## 开发与验证
 
+**回放与截图隐私：** 默认预览和回归测试使用合成数据。若需回放真实会话，请将 `session.v4.jsonl.zstd` 放在仓库外，将本地路径传给 `tools/check_progress.py`。助手回复也可能复述用户输入、文件路径或密钥；请勿把真实会话、回放截图或含原文的终端输出提交到 Git 或上传到 issue。更新展示图时请使用合成数据，并在提交前检查图片内容。
+
 克隆后用 Node.js 20+ 执行 `npm test`，无需安装依赖。测试通过模拟 DSH 插槽和 React 接口检查卡片与交互。桌面端验收时，请在已有草稿中插入追问，确认内容与光标位置正确，再切换密度并检查下一轮回复。
 
 客户端对常见字段别名做统一转换。无法可靠解析的卡片默认展开原始文本，可点击「复制原文」。顶层列表合计超过 1,000 项、长文要点和依据合计超过 1,000 条，或对比表展开后超过 10,000 个数据单元格时，同样回退原文。对比卡按各行对象键的并集补齐列，缺值显示为「—」。
@@ -140,13 +143,14 @@ dsh plugin --profile desktop add ./dsh-dense-reply
 - 安装上述 React 预览依赖、Python Playwright 和 Chrome 后，运行 `python tools/check_reading.py`。使用真实 React 与浏览器 DOM、模拟 DSH 插槽和表单，检查卡片复制、关闭恢复、保存失败回退以及无关 DOM 更新的扫描次数。
 - 运行 `python tools/check_dock.py` 验证中英文、三种主题、缩放、键盘和共享底栏宽度。运行 `python tools/check_preview.py` 验证 12 类卡片，同时更新任务卡截图。
 - 安装 DSH 后运行 `python tools/check_dsh.py`。使用临时配置和本地模拟模型，检查均衡、自动与关闭的主会话提示词。子代理分支由单元测试传入会话元数据验证。
-- Windows 桌面版可用下列 PowerShell 命令加载随 DSH 分发的设置服务，在内存中验证表单读写。按实际安装路径调整可执行文件名。
+- Windows 桌面版可用下列 PowerShell 命令加载随 DSH 分发的设置服务，在内存中验证表单读写。按提示输入本机 DSH 可执行文件的完整路径。
 
 ```powershell
+$dshExe = Read-Host 'DeepSeek Harness.exe 的完整路径（不含引号）'
 $previous = $env:ELECTRON_RUN_AS_NODE
 try {
   $env:ELECTRON_RUN_AS_NODE = '1'
-  & 'C:\DSH\DeepSeek Harness.exe' --expose-internals tools/check_settings.mjs | Out-Host
+  & $dshExe --expose-internals tools/check_settings.mjs | Out-Host
 } finally {
   $env:ELECTRON_RUN_AS_NODE = $previous
 }
