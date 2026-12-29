@@ -1,4 +1,4 @@
-## Dense Reply 0.3
+## Dense Reply 0.3.1
 
 Task cards highlight reported risks above independently expandable evidence.
 

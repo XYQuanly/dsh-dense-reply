@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
-import { apply } from './index.js'
+import { apply, buildPrompt } from './index.js'
 
 // Exercise the registered fence through a minimal synchronous DSH/React adapter.
 function render(data, inputActions, streaming = false) {
@@ -163,4 +163,20 @@ test('legacy warning details are promoted without hiding normal evidence', async
   await card.click('dr-iconbtn')
   assert.match(card.copied, /Android/)
   assert.doesNotMatch(card.copied, /log/)
+})
+
+test('prompt keeps explicit user formats and verification ahead of shortcuts', () => {
+  for (const level of ['auto', 'compact', 'balanced', 'visual']) {
+    const prompt = buildPrompt({ enabled: true, level, customInstruction: 'CUSTOM' })
+    assert.match(prompt, /遵循用户指定的输出格式/)
+    assert.match(prompt, /实际执行、核实或用户要求查证时正常使用工具/)
+    assert.match(prompt, /风险和必要条件必须常显/)
+    assert.ok(prompt.endsWith('CUSTOM'))
+    assert.doesNotMatch(prompt, /undefined/)
+    const example = prompt.split('```dense')[1].split('```')[0]
+    const card = render(example)
+    assert.equal(card.nodes[0].props['data-dense-kind'], 'result')
+    assert.match(card.text, /移动端未测/)
+  }
+  assert.equal(buildPrompt({ enabled: false, customInstruction: 'CUSTOM' }), '')
 })
