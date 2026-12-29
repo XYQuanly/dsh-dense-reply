@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 360" width="1200" height="360" role="img" aria-labelledby="title desc">
+  <title id="title">高密度回复 · Dense Reply</title>
+  <desc id="desc">DeepSeek Harness 插件。将执行进度、结论与依据分层呈现。</desc>
+  <defs>
+    <linearGradient id="bg" x2="1" y2=".25">
+      <stop stop-color="#0c171c"/><stop offset=".58" stop-color="#11282c"/><stop offset="1" stop-color="#123b3b"/>
+    </linearGradient>
+    <linearGradient id="card" x2="1" y2="1">
+      <stop stop-color="#f4fdf7"/><stop offset="1" stop-color="#c5eadf"/>
+    </linearGradient>
+    <pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse">
+      <circle cx="11" cy="11" r="1.2" fill="#7be8cb" opacity=".3"/>
+    </pattern>
+    <clipPath id="clip"><rect width="1200" height="360" rx="24"/></clipPath>
+  </defs>
+  <g clip-path="url(#clip)">
+    <rect width="1200" height="360" fill="url(#bg)"/>
+    <path fill="url(#dots)" d="M574 0h626v360H574z"/>
+    <g fill="none" stroke="#71dfbf" opacity=".22">
+      <circle cx="924" cy="180" r="240"/><circle cx="924" cy="180" r="292"/>
+    </g>
+    <g transform="translate(70 58)" fill="#8beacb">
+      <rect width="38" height="38" rx="10" stroke="#87e5c5" stroke-width="1.8" fill="none"/>
+      <rect x="7" y="8" width="24" height="6" rx="3"/>
+      <rect x="7" y="18" width="15" height="4" rx="2" opacity=".8"/>
+      <rect x="7" y="26" width="10" height="4" rx="2" opacity=".55"/>
+      <path d="m27 20 4 4-4 4" stroke="#8beacb" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.6" fill="none"/>
+      <text x="56" y="28" font-family="Segoe UI,Arial,sans-serif" font-size="26" font-weight="600" letter-spacing="3">DENSE REPLY</text>
+    </g>
+    <g font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif">
+      <text x="64" y="208" fill="#f2fbf7" font-size="91" font-weight="bold" letter-spacing="3">高密度回复</text>
+      <text x="71" y="282" fill="#b5d7d0" font-size="30" letter-spacing="1">结论先读，细节按需展开</text>
+    </g>
+    <g transform="translate(745 69) rotate(-7 155 110)">
+      <rect x="-67" y="36" width="331" height="211" rx="23" fill="#143b3a" stroke="#427f76" stroke-width="2"/>
+      <rect x="-34" y="18" width="331" height="211" rx="23" fill="#21665c" stroke="#63bfaa" stroke-width="2"/>
+      <rect width="331" height="211" rx="23" fill="url(#card)"/>
+      <circle cx="44" cy="43" r="17" fill="#0d7564"/>
+      <path d="m36 43 6 6 10-12" fill="none" stroke="#e0fff6" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+      <rect x="75" y="34" width="161" height="17" rx="8.5" fill="#173f3d"/>
+      <rect x="28" y="83" width="273" height="10" rx="5" fill="#7ca9a1"/>
+      <rect x="28" y="107" width="195" height="10" rx="5" fill="#a2c9be"/>
+      <path d="M28 143h273" stroke="#96c1b4" stroke-width="2"/>
+      <path d="m32 167 8 8-8 8" fill="none" stroke="#157766" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+      <rect x="55" y="169" width="92" height="12" rx="6" fill="#41877b"/>
+      <rect x="212" y="141" width="144" height="83" rx="18" fill="#0b2528" stroke="#599e8d" stroke-width="2"/>
+      <path d="M235 182h13l9-19 13 40 13-50 14 43 8-14h26" fill="none" stroke="#71eac1" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+  </g>
+</svg>
