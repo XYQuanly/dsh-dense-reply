@@ -1,15 +1,11 @@
-## Dense Reply 0.4.1
+## Dense replies 1.0.0
 
-Balanced and Compact use a shorter prompt. Auto and Visual also include instructions for charts and comparisons. Existing cards still render.
-
-Read long answers with larger headings, chapter summaries and collapsible lists.
-
-Task cards highlight reported risks above independently expandable evidence.
+Dense replies organizes answers around the current goal: conclusions first, compact sections, expandable evidence, and clearer typography for long replies. While a task runs, a pinned progress card collects brief updates and native DSH activity in one place.
 
 ![Task cards](tasks-paper.png)
 
-Use `/dense auto` to adapt answer length to the question. Select System, Paper or Ink in the composer dock. Screenshots show sample data in the standalone Chinese preview.
+Use `/dense auto`, `/dense compact`, `/dense balanced`, `/dense visual`, or `/dense off` to switch density. Select System, Paper or Ink in the composer dock. Screenshots use synthetic sample data.
 
-![Paper](paper.png)
+![Paper theme](paper.png)
 
 ![Ink on a narrow screen](ink.png)
