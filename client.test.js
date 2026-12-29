@@ -5,7 +5,7 @@ import vm from 'node:vm'
 import { apply, buildPrompt } from './index.js'
 
 // Exercise the registered fence through a minimal synchronous DSH/React adapter.
-function render(data, inputActions, streaming = false) {
+function render(data, inputActions, streaming = false, active = 'zh-CN') {
   let fence, copied
   const react = {
     createElement(type, props, ...children) {
@@ -16,7 +16,7 @@ function render(data, inputActions, streaming = false) {
   }
   const loader = { load({ factory }) {
     factory(() => react).apply({
-      effect() {}, configForms: { get() {} },
+      locale: { getSnapshot: () => ({active}) }, effect() {}, configForms: { get() {} },
       slots: { inject: (_, fn) => fn(), register(options, component) {
         if (options.key === 'dense') fence = component
       } },
@@ -217,21 +217,6 @@ test('article preserves timestamps and all section evidence in full copy', async
   assert.match(card.copied, /Intro[\s\S]*01:00[\s\S]*B[\s\S]*C[\s\S]*02:00[\s\S]*E/)
 })
 
-test('ordinary Chinese prose breaks only between sentences and is reversible', () => {
-  const source = readFileSync(new URL('./client.js', import.meta.url), 'utf8')
-  const start = source.indexOf('function splitParagraph(')
-  const end = source.indexOf('// The native path', start)
-  const split = vm.runInNewContext(source.slice(start, end) + '\nsplitParagraph')
-  const plain = ('示例文本'.repeat(17) + '。').repeat(3)
-  const display = split(plain)
-  assert.equal(display.split('\n').length, 3)
-  assert.equal(display.replaceAll('\n', ''), plain)
-  for (const text of ['短句。', '“' + plain + '”', plain + 'https://example.org',
-    plain + '\n原文换行', JSON.stringify({text:plain}), '（' + plain + '）']) {
-    assert.equal(split(text), text)
-  }
-})
-
 test('each density retains scope, attribution and explicit deliverable constraints', () => {
   for (const level of ['auto','balanced','compact','visual']) {
     const prompt = buildPrompt({ enabled:true, level })
@@ -258,4 +243,80 @@ test('built-in instruction budget and catalogue selection are stable', () => {
     assert.equal(buildPrompt({...settings,enabled:false,customInstruction}), '')
   }
   assert.equal(buildPrompt({enabled:true,level:'unknown'}),buildPrompt({enabled:true,level:'balanced'}))
+})
+
+test('missing host schema must not register a partial schema', async () => {
+  const { Config, readSettings } = await import('./index.js')
+  if (Config !== undefined) {
+    assert.equal(Config.type, 'object')
+    for (const key of ['enabled', 'level', 'customInstruction']) assert.ok(Config.dict[key].meta.volatile)
+  }
+  assert.equal(readSettings({}, { customInstruction: '🚀'.repeat(801) }).customInstruction, '🚀'.repeat(800))
+})
+test('delegated prompts are empty and all dense examples are real cards', () => {
+  let section
+  apply({ inject([name], fn) {
+    if (name === 'systemPrompt') fn({ effect: f => f(), systemPrompt: { section(s) { section = s } } })
+  } }, {})
+  const context = origin => ({ session: { header: { origin } } })
+  assert.equal(section.text(context('subagent')), '')
+  for (const level of ['compact', 'balanced', 'auto', 'visual']) {
+    const prompt = buildPrompt({ enabled: true, level })
+    const examples = [...prompt.matchAll(/```dense\s*([^\x60]+)```/g)]
+    assert.deepEqual(examples.map(m => JSON.parse(m[1]).kind), ['article', 'result'])
+    for (const [, code] of examples) assert.equal(render(code).nodes[0].type, 'section')
+  }
+  assert.match(section.text(context('user')), /主目标/)
+})
+test('supported aliases preserve content in the card and clipboard', async () => {
+  for (const [kind, row, parts] of [
+    ['steps', {desc:'restart'}, ['restart']], ['steps', {title:'run',note:'verify'}, ['run','verify']],
+    ['flow', {name:'review',desc:'check'}, ['review','check']],
+    ['kv', {key:'RAM',value:'16GB'}, ['RAM','16GB']],
+    ['metrics', {name:'QPS',value:0}, ['QPS','0']],
+    ['proscons', {type:'con', text:'cost'}, ['代价','cost']],
+    ['result', {text:'plain'}, ['01','plain']],
+  ]) {
+    const card = render({kind,items:[row]})
+    assert.equal(card.nodes[0].type, 'section',kind)
+    await card.click('dr-iconbtn')
+    for (const part of parts) assert.ok(card.text.includes(part) && card.copied.includes(part), kind + part)
+  }
+})
+test('ambiguous, nested and oversized rows offer the exact original for copying', async () => {
+  for (const [kind,row] of [
+    ['proscons',{text:'missing'}], ['proscons',{side:'neutral',text:'unknown'}],
+    ['compare',{name:'A',cells:[{score:95}]}], ['steps',{unknown:'x'}],
+    ['summary',{label:'x',value:{a:1}}], ['metrics',{label:'x'}], ['flow',{title:'ok',detail:{x:1}}],
+  ]) {
+    const code = JSON.stringify({kind,items:[row]})
+    const card = render(code)
+    assert.ok(card.text.includes(code), kind)
+    await card.click('dr-iconbtn')
+    assert.equal(card.copied, code)
+  }
+  assert.equal(render({items:Array(10001).fill('x')}).nodes[0].type,'div')
+})
+test('empty optional evidence is allowed, empty mandatory points are not', () => {
+  const data = {kind:'article',title:'T',items:[{heading:'H',points:['A'],more:[]}]}
+  assert.equal(render(data).nodes[0].type, 'section')
+  data.items[0].points = []
+  assert.equal(render(data).nodes[0].type, 'div')
+})
+test('nonempty draft gets a separator without replacing the draft', async () => {
+  const span={start:8,end:8,draftRev:1}
+  let inserted
+  await render({items:['x'],followups:['why']},{
+    captureInsertion:()=>span, insertText(text,pos){assert.equal(pos,span); inserted=text},
+  }).click('dr-chip')
+  assert.equal(inserted,'\nwhy')
+})
+
+test('English copy follows the card locale including inferred headers', async () => {
+  const table = render({kind:'compare',items:[[1]]}, null, false, 'en-US')
+  await table.click('dr-iconbtn')
+  assert.match(table.copied, /^Item \| Dimension 1/)
+  const card = render({kind:'proscons', items:[{type:'con',text:'risk'}]}, null, false, 'en-US')
+  await card.click('dr-iconbtn')
+  assert.equal(card.copied,'Cons: risk')
 })

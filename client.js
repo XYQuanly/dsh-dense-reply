@@ -13,9 +13,9 @@ window.__ModuleLoader__.load({
         'tag.steps': '执行步骤', 'tag.flow': '流程', 'tag.proscons': '利弊分析',
         'details': '详细依据与推导', 'best': '推荐', 'pro': '优势 / 收益', 'con': '代价 / 风险',
         'streaming': '正在生成信息卡片…', 'parseFail': '卡片数据格式异常 · 点击查看原文',
-        'copy': '复制', 'copied': '已复制', 'copyFail': '复制失败',
+        'source': '复制原文', 'item': '项目', 'dimension': '维度', 'copy': '复制', 'copied': '已复制', 'copyFail': '复制失败',
         'dock.title': '回复密度', 'level.compact': '极简', 'level.balanced': '均衡', 'level.visual': '图表', 'level.off': '关闭',
-        'dock.hint': '下一条回复立即生效；关闭仅停止后续风格注入，历史卡片保留',
+        'dock.hint': '关闭会恢复历史正文的原排版，下一轮停止风格注入，历史卡片保留',
         'dock.unavailable': '配置同步中…', 'dock.readonly': '只读模式，无法切换', 'dock.saveFail': '保存失败，已还原',
         'followup.label': '追问：', 'draftFilled': '已填入输入框', 'draftFilledHint': '填入输入框，确认后发送',
       },
@@ -26,9 +26,9 @@ window.__ModuleLoader__.load({
         'tag.steps': 'Steps', 'tag.flow': 'Flow', 'tag.proscons': 'Pros & cons',
         'details': 'Evidence & details', 'best': 'Best', 'pro': 'Pros', 'con': 'Cons',
         'streaming': 'Building card…', 'parseFail': 'Card JSON error · click to view source',
-        'copy': 'Copy', 'copied': 'Copied', 'copyFail': 'Copy failed',
+        'source': 'Copy source', 'item': 'Item', 'dimension': 'Dimension', 'copy': 'Copy', 'copied': 'Copied', 'copyFail': 'Copy failed',
         'dock.title': 'Density', 'level.compact': 'Compact', 'level.balanced': 'Balanced', 'level.visual': 'Visual', 'level.off': 'Off',
-        'dock.hint': 'Applies to the next reply; Off only stops prompt injection, existing cards stay',
+        'dock.hint': 'Off restores original prose and stops prompt injection next turn. Existing cards stay.',
         'dock.unavailable': 'Syncing settings…', 'dock.readonly': 'Read-only session', 'dock.saveFail': 'Save failed, reverted',
         'followup.label': 'Follow up: ', 'draftFilled': 'Added to draft', 'draftFilledHint': 'Added to composer draft — review and send',
       },
@@ -166,8 +166,18 @@ window.__ModuleLoader__.load({
       }
       const observer = new MutationObserver(records => {
         const changed = new Set()
+        let cleanup = false
         for (const record of records) {
-          if (record.type === 'attributes' && record.target.matches(source)) changed.add(record.target)
+          if (record.type === 'attributes') {
+            cleanup = true
+            if (record.target.matches(source)) changed.add(record.target)
+          }
+          for (const node of record.removedNodes) {
+            if (formatted.has(node) || (node.nodeType === 1 && (
+              node.matches('[data-dr-lines],[data-dr-heading],.dr-native-toggle,ul,ol') ||
+              node.querySelector('[data-dr-lines],[data-dr-heading],.dr-native-toggle')
+            ))) cleanup = true
+          }
           if (record.type === 'childList' && record.target.nodeType === 1 && record.target.matches(source)) changed.add(record.target)
           for (const el of record.addedNodes) {
             if (el.nodeType !== 1 || el.classList.contains('dr-native-toggle')) continue
@@ -177,6 +187,7 @@ window.__ModuleLoader__.load({
             })
           }
         }
+        if (!cleanup && !changed.size) return
         for (const el of headings) {
           if (!el.isConnected || !el.closest(source) ||
               !el.nextElementSibling?.matches('ul,ol') || !isStandaloneLabel(el)) {
@@ -222,6 +233,7 @@ window.__ModuleLoader__.load({
     const READING_CSS = `
 [data-chat-flow-kind="assistant-step"]:not([data-chat-group-part="reasoning"])
   div[data-text-interaction-source]:not([data-markdown-variant]):not(:has([data-markdown-variant="compact"])) {
+  container: dr-reading / inline-size;
   --dr-ink: var(--dsw-alias-label-primary, currentColor);
   --dr-em: color-mix(in srgb, var(--dr-ink) 46%, #009e95);
   & > :is(h1,h2,h3,h4,p,ul,ol,blockquote) {
@@ -236,7 +248,7 @@ window.__ModuleLoader__.load({
     line-height: 1.4;
     font-weight: 700;
     margin-block: 1.25em .46em;
-    text-wrap: balance;
+    text-wrap: balance; overflow-wrap: anywhere;
     color: var(--dr-ink);
   }
   & > :is(h1,h2) { font-size: clamp(24px, 1.8rem, 32px); }
@@ -272,8 +284,10 @@ window.__ModuleLoader__.load({
   & .dr-native-toggle {
     background:none; border:1px solid color-mix(in srgb,var(--dr-em) 35%,transparent); border-radius:8px;
     margin-inline-start:10px; cursor:pointer; color:var(--dr-em); font:600 16px/1 system-ui;
-    padding:4px 9px; vertical-align:2px;
+    min-width:28px; min-height:28px; padding:4px 7px; vertical-align:2px;
   }
+  & .dr-native-toggle:focus-visible { outline: 2px solid var(--dr-em); outline-offset: 2px; }
+  & .dr-native-toggle:hover { background: color-mix(in srgb, var(--dr-em) 12%, transparent); }
   & .dr-native-toggle::before { content:'−'; }
   & .dr-native-toggle[aria-expanded="false"]::before { content:'+'; }
   & > p[data-dr-heading] { margin: 1.1em 0 .35em; line-height:1.45; }
@@ -295,6 +309,7 @@ window.__ModuleLoader__.load({
     overflow-x:auto;
     font-variant-numeric:tabular-nums;
   }
+  & > table { display:block; }
   & > :is(div:has(> table),table) :is(td,th) {
     font-size: max(.96rem,15px);
     line-height:1.55;
@@ -304,7 +319,7 @@ window.__ModuleLoader__.load({
     background:color-mix(in srgb,var(--dr-em) 10%,transparent);
     font-weight:700;
   }
-  @media (max-width: 660px) {
+  @container dr-reading (max-width: 560px) {
     & > :is(h1,h2) { font-size:24px; }
     & > :is(h3,h4) { font-size:19px; }
     & > :is(h1,h2):first-child + p { padding:.55em .72em; }
@@ -313,27 +328,27 @@ window.__ModuleLoader__.load({
 `
     const CSS_TEXT = `
 .dr-card, .dr-dock, .dr-skeleton {
-  --dr-brand: #488e89;
-  --dr-surface: var(--dsw-alias-bg-layer-1, #1d1a17);
-  --dr-surface-sub: var(--dsw-alias-bg-layer-2, #27231f);
-  --dr-text: var(--dsw-alias-label-primary, #e8dfd0);
-  --dr-muted: var(--dsw-alias-label-secondary, #b5ab9c);
+  --dr-brand: color-mix(in srgb, #009b89 65%, var(--dr-text));
+  --dr-surface: var(--dsw-alias-bg-layer-1, #202124);
+  --dr-surface-sub: var(--dsw-alias-bg-layer-2, #2a2c30);
+  --dr-text: var(--dsw-alias-label-primary, #f0f2f3);
+  --dr-muted: var(--dsw-alias-label-secondary, #bdc3cb);
   --dr-border: var(--dsw-alias-border-l1, rgba(232,223,208,.11));
 }
 .dr-card {
   container-type: inline-size; box-sizing: border-box; min-width: 0;
-  margin: 10px 0; padding: 14px 16px; border-radius: 14px;
+  margin: 12px 0; padding: clamp(10px, 3%, 18px); border-radius: 12px;
   font-variant-numeric: tabular-nums;
   box-shadow: 0 2px 6px #00000008;
   border: 1px solid var(--dr-border);
   background: var(--dr-surface); color: var(--dr-text);
-  font-size: 13px; line-height: 1.5; max-width: 100%;
+  font-size: 14px; line-height: 1.6; max-width: 100%;
   overflow: hidden; overflow-wrap: anywhere;
 }
 .dr-card h3, .dr-card p { margin: 0; }
 .dr-head { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; margin-bottom: 6px; }
 .dr-tag {
-  font-size: 11px; font-weight: 600; letter-spacing: .03em;
+  font-size: 12px; font-weight: 600; letter-spacing: .02em; white-space: nowrap;
   padding: 1px 7px; border-radius: 999px;
   background: var(--dr-surface-sub); color: var(--dr-muted);
   border: 1px solid var(--dr-border);
@@ -353,7 +368,7 @@ window.__ModuleLoader__.load({
   background: color-mix(in srgb, #da932a 12%, var(--dr-surface));
   border-left: 3px solid #ce8931; color: var(--dr-text);
 }
-.dr-head-right { flex-wrap: wrap; margin-left: auto; display: flex; gap: 6px; align-items: center; }
+.dr-head-right { min-width: 0; max-width: 100%; flex-wrap: wrap; margin-left: auto; display: flex; gap: 6px; align-items: center; }
 .dr-iconbtn {
   font-size: 11px; padding: 2px 8px; border-radius: 6px; cursor: pointer;
   border: 1px solid var(--dr-border);
@@ -361,7 +376,7 @@ window.__ModuleLoader__.load({
 }
 .dr-iconbtn:hover { color: var(--dr-text); background: var(--dr-surface-sub); }
 .dr-card .dr-lead {
-  font-size: 13.5px; font-weight: 600; line-height: 1.45; margin: 0 0 8px;
+  font-size: 15px; font-weight: 600; line-height: 1.55; margin: 0 0 8px;
   color: var(--dr-text);
 }
 .dr-strong { font-weight: 650; color: var(--dr-text); }
@@ -477,26 +492,85 @@ window.__ModuleLoader__.load({
 .dr-dot-pulse { width: 6px; height: 6px; border-radius: 50%; background: var(--dr-muted); animation: drpulse 1s infinite; }
 @keyframes drpulse { 0%,100% { opacity: .35; } 50% { opacity: 1; } }
 
-.dr-dock-wrap { display: flex; flex-direction: column; align-items: center; width: fit-content; max-width: 100%; margin: 2px auto 0; }
-.dr-dock {
-  display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 2px; box-sizing: border-box; max-width: 100%;
-  padding: 4px 6px; border-radius: 16px;
-  background: var(--dr-surface); border: 1px solid var(--dr-border);
-  font-size: 11.5px; color: var(--dr-muted);
+/* The host shares this flex row with stats and the context meter. */
+.dr-dock-wrap {
+  container: dr-dock / inline-size;
+  flex: 0 1 auto; inline-size: 380px; max-inline-size: 100%; min-inline-size: 0;
+  margin-inline: auto; align-self: center;
 }
-.dr-dock-label { margin-right: 4px; color: var(--dr-muted); user-select: none; font-size: 11px; }
+.dr-dock-wrap[data-lang="en"] { inline-size: 452px; }
+.dr-dock {
+  position: relative; display: flex; flex-wrap: nowrap; align-items: center; gap: 2px;
+  box-sizing: border-box; width: 100%; padding: 2px;
+  background: var(--dr-surface); border: 1px solid var(--dr-border);
+  border-radius: 10px; color: var(--dr-muted);
+  font-size: 12px; line-height: 1.25; white-space: nowrap;
+}
+.dr-dock-label { padding-inline: 6px 4px; font-weight: 550; }
+.dr-dock :is(button,select) {
+  margin: 0; min-width: 0; height: 27px; box-sizing: border-box;
+  font: inherit; white-space: nowrap; border-radius: 7px; cursor: pointer;
+  transition: background-color .14s, color .14s, border-color .14s;
+}
 .dr-dock-btn {
-  font-size: inherit; line-height: 1.4; padding: 3px 10px; min-height: 26px; border-radius: 999px;
-  border: 1px solid transparent; background: transparent; color: var(--dr-muted);
-  cursor: pointer;
+  flex: 1 1 auto; padding: 0 4px; color: inherit; background: transparent;
+  border: 1px solid transparent;
 }
 .dr-dock-btn:hover:not(:disabled) { color: var(--dr-text); background: var(--dr-surface-sub); }
-.dr-dock-btn:disabled { cursor: default; opacity: .55; }
-.dr-dock-btn.dr-active {
-  background: var(--dr-surface-sub); color: var(--dr-text); font-weight: 650;
-  border-color: var(--dsw-alias-border-l2, rgba(232,223,208,.25));
+.dr-dock :disabled { cursor: default; opacity: .65; }
+.dr-dock .dr-active { font-weight: 700; }
+.dr-dock select { color: var(--dr-text); background: var(--dr-surface-sub); padding: 0 4px; border: 1px solid var(--dr-border); }
+.dr-dock option { background: var(--dr-surface); color: var(--dr-text); }
+.dr-level { display: none; flex: 1 1 0; }
+.dr-theme-control {
+  display: grid; position: relative; flex: none; padding-inline-start: 4px;
+  border-inline-start: 1px solid var(--dr-border); align-items: center;
 }
-.dr-dock-note { font-size: 11px; color: var(--dsw-alias-state-error-primary, #e08a8a); margin-top: 3px; }
+.dr-theme-control svg { display: none; position: absolute; inset-inline-end: 7px; pointer-events: none; }
+.dr-dock-note { font-size: 11px; color: var(--dsw-alias-state-error-primary, currentColor); margin-top: 2px; overflow-wrap:anywhere; }
+@container dr-dock (width < 368px) {
+  .dr-dock-label { display: none; }
+}
+@container dr-dock (width < 440px) {
+  .dr-dock:lang(en) .dr-dock-label { display: none; }
+}
+@container dr-dock (width < 310px) {
+  .dr-dock-btn { padding-inline: 1px; }
+  .dr-theme-control { padding-inline-start: 2px; }
+  .dr-theme-control svg { display: block; }
+  .dr-dock .dr-theme { width: 30px; appearance: none; color: transparent; padding: 0; }
+}
+@container dr-dock (width < 380px) {
+  .dr-dock:lang(en) .dr-dock-btn { display: none; }
+  .dr-dock:lang(en) .dr-level { display: block; }
+}
+@container dr-dock (width < 182px) {
+  .dr-dock:lang(en) .dr-theme-control svg { display: block; }
+  .dr-dock:lang(en) .dr-theme { width: 30px; appearance: none; color: transparent; padding: 0; }
+}
+@container dr-dock (width < 234px) {
+  .dr-dock-label, .dr-dock-btn { display: none; }
+  .dr-level { display: block; }
+}
+@container dr-dock (155px <= width < 234px) {
+  .dr-theme-control svg { display: none; }
+  .dr-dock .dr-theme { width: auto; appearance: auto; color: var(--dr-text); padding-inline: 4px; }
+}
+@container dr-dock (width < 155px) {
+  .dr-dock .dr-level { appearance: none; text-align: center; padding: 0; }
+}
+@container dr-dock (width < 118px) {
+  .dr-dock:lang(en) .dr-level { color: transparent; }
+  .dr-dock:lang(en) .dr-level-icon { display: block; }
+}
+.dr-level-icon { display:none; position: absolute; left: calc(50% - 25px); pointer-events: none; }
+@container dr-dock (width < 76px) {
+  .dr-dock .dr-level { color: transparent; }
+  .dr-dock .dr-level-icon { display: block; }
+}
+@media (forced-colors: active) {
+  .dr-dock .dr-active { border-color: Highlight; text-decoration: underline; }
+}
 [data-dr-theme="paper"] {
   --dr-surface: #fffefa; --dr-surface-sub: #f3f4ef; --dr-text: #192d30;
   --dr-muted: #526563; --dr-border: #dce4de; --dr-brand: #087e77; color-scheme: light;
@@ -509,14 +583,20 @@ window.__ModuleLoader__.load({
   background: color-mix(in srgb, var(--dr-brand) 14%, var(--dr-surface));
   color: var(--dr-text); border-color: color-mix(in srgb, var(--dr-brand) 32%, var(--dr-border));
 }
-.dr-theme {
-  font: inherit; color: var(--dr-text); background: var(--dr-surface-sub);
-  border: 1px solid var(--dr-border); padding: 4px; border-radius: 10px; cursor: pointer;
+.dr-head { margin-bottom: 12px; }
+.dr-title { flex: 1 1 8em; min-width: 0; font-size: 16px; line-height: 1.45; }
+.dr-card :focus-visible, .dr-dock :focus-visible {
+  outline: 2px solid var(--dr-brand); outline-offset: -2px;
 }
-.dr-head { margin-bottom: 10px; }
-.dr-title { flex: 1 1 8em; font-size: 15px; }
-.dr-card :focus-visible, .dr-dock :focus-visible { outline: 2px solid var(--dr-brand); outline-offset: 2px; }
-.dr-card .dr-chip, .dr-card .dr-iconbtn { min-height: 28px; max-width: 100%; white-space: normal; }
+.dr-card .dr-chip, .dr-card .dr-iconbtn {
+  min-height: 30px; max-width: 100%; white-space: normal;
+  transition: background-color .14s, border-color .14s;
+}
+.dr-card .dr-iconbtn { font-size: 12px; font-weight: 500; }
+.dr-card .dr-chip { font-size: 13px; line-height: 1.45; text-align: start; }
+.dr-card .dr-iconbtn:hover, .dr-card .dr-chip:hover:not(:disabled) {
+  border-color: var(--dr-brand); background: color-mix(in srgb,var(--dr-brand) 9%,var(--dr-surface));
+}
 .dr-chart { display: grid; grid-template-columns: fit-content(32%) minmax(0,1fr) fit-content(32%); gap: 10px 12px; align-items: center; padding: 4px 0; }
 .dr-chart-label { color: var(--dr-muted); }
 .dr-chart-value { text-align: right; font-weight: 650; }
@@ -524,11 +604,12 @@ window.__ModuleLoader__.load({
 .dr-fill { position: absolute; inset-block: 0; border-radius: 3px; background: var(--dr-accent, var(--dr-brand)); }
 .dr-axis { position: absolute; top: -3px; bottom: -3px; width: 1px; background: var(--dr-muted); }
 @container (max-width: 410px) {
-  .dr-flow { flex-direction: column; }
-  .dr-flow-node { max-width: none; }
-  .dr-flow-arrow { transform: rotate(90deg); }
   .dr-chart { gap: 10px 6px; font-size: 12px; }
   .dr-head .dr-title { order: 3; flex-basis: 100%; }
+  .dr-head { row-gap: 8px; }
+  .dr-head-right { gap: 4px; }
+  .dr-card .dr-iconbtn { padding-inline: 6px; }
+  .dr-metrics { grid-template-columns: repeat(auto-fit,minmax(min(100%,124px),1fr)); }
   .dr-li-label { flex-shrink: 1; }
   .dr-task-row { grid-template-columns: 1fr; gap: 2px; }
   .dr-table td:first-child { min-width: 6em; }
@@ -572,8 +653,46 @@ window.__ModuleLoader__.load({
   .dr-chapter small { flex-basis:100%; }
   [data-dense-kind="article"] .dr-lead { padding:10px; font-size:16px; }
 }
+/* Card actions stay together and wide data scrolls only inside the table. */
+.dr-card .dr-head-right .dr-iconbtn { font-family: inherit; }
+.dr-card .dr-head-right .dr-iconbtn[aria-expanded="true"] { background: var(--dr-surface-sub); }
+.dr-card .dr-head-right .dr-iconbtn:active { color: var(--dr-text); }
+.dr-card .dr-details summary, .dr-card .dr-chapter summary { min-height: 26px; line-height: 1.75; }
+.dr-card summary:hover { text-decoration: underline; text-underline-offset: 3px; }
+.dr-card :is(.dr-metric, .dr-flow-node, .dr-pc-col, .dr-chart > *, .dr-li > *) { min-width: 0; }
+.dr-card :is(.dr-step-title,.dr-li-value,.dr-pc-head) { font-size: 14px; }
+.dr-card :is(.dr-step-detail,.dr-task-note,.dr-detail-body,.dr-metric-label,.dr-li-note) { font-size: 13px; }
+.dr-metric-val { font-size: 22px; }
+.dr-metric { padding: 12px; }
+.dr-metrics, .dr-followups { gap: 8px; }
+.dr-table :is(th,td) { padding: 8px 10px; font-size: 13px; min-width: 5em; }
+.dr-table th { white-space: normal; }
+.dr-table-wrap { overscroll-behavior-inline: contain; }
+.dr-table tbody tr:hover { background: var(--dr-surface-sub); }
+.dr-card .dr-flow-node { flex: 1 1 0; max-width: none; }
+.dr-card .dr-flow:has(.dr-flow-node:nth-child(9)) { flex-direction: column; }
+.dr-flow:has(.dr-flow-node:nth-child(9)) .dr-flow-arrow { transform: rotate(90deg); }
+@container (width < 530px) {
+  .dr-flow { flex-direction: column; }
+  .dr-flow-arrow { transform: rotate(90deg); }
+}
+@container (width < 330px) {
+  .dr-head-right:has(button + button) { margin: 0; order: 4; flex-basis: 100%; }
+  .dr-head-right .dr-iconbtn { flex: 1 1 0; line-height: 1.35; padding: 4px 2px; overflow-wrap: anywhere; }
+  .dr-card .dr-chapter h3 { display: block; text-wrap: pretty; }
+  .dr-chapter h3 span:first-child { margin-inline-end: 8px; }
+  .dr-chapter small { display: block; margin-top: 4px; }
+  .dr-chart { grid-template-columns: minmax(0,1fr) auto; gap: 4px 8px; }
+  .dr-chart .dr-track { grid-column: 1 / -1; height: 8px; margin-bottom: 10px; }
+  .dr-chart .dr-chart-value { grid-column: 2; max-width: min(10em, 45cqi); }
+  .dr-chart { grid-auto-flow: row dense; }
+}
+@media (pointer: coarse) {
+  .dr-card :is(.dr-chip,.dr-iconbtn,summary), .dr-dock :is(button,select) { min-height: 44px; }
+}
 @media (prefers-reduced-motion: reduce) {
   .dr-dot-pulse { animation: none; }
+  .dr-dock :is(button,select), .dr-card :is(button,.dr-chevron) { transition: none; }
 
 }
 `
@@ -591,7 +710,7 @@ window.__ModuleLoader__.load({
 
     function arr(v) { return Array.isArray(v) ? v : [] }
 
-    function parseCard(code) {
+    function parseCard(code, t) {
       let raw = String(code || '').trim()
       if (!raw) return { ok: false }
       raw = raw.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim()
@@ -611,14 +730,68 @@ window.__ModuleLoader__.load({
           if (data.kind === 'chart' && (!data.items.length || data.items.some(item =>
             typeof item.label !== 'string' || !item.label.trim() || !Number.isFinite(item.value)
           ))) return { ok: false }
-          if (data.kind === 'compare') data.table = comparison(data)
+          if (data.kind === 'compare') data.table = comparison(data, t)
           if (data.risks.length || data.items.length || data.lead || data.details.length) return { ok: true, data }
         } catch { /* Keep the original block visible for unsupported values. */ }
       }
       return { ok: false }
     }
 
+    const scalar = value => (typeof value === 'string' && value.trim() !== '') ||
+      Number.isFinite(value) || typeof value === 'boolean'
+
+    // Resolve common field variants once, so display and copy cannot disagree.
+    function normalizeRow(kind, row, index) {
+      const task = ['result', 'diagnosis', 'decision'].includes(kind)
+      if (row == null) throw new TypeError('Missing row')
+      if (kind === 'article') return row
+      if (kind === 'compare') {
+        if (typeof row !== 'object' || !Object.keys(row).length) throw new TypeError('Invalid comparison row')
+        const cells = Array.isArray(row) ? row : row.cells
+        if (cells != null && (!Array.isArray(cells) || cells.some(v => v != null && !scalar(v)))) {
+          throw new TypeError('Invalid comparison cells')
+        }
+        if (!Array.isArray(row) && Object.entries(row).some(([k,v]) =>
+          k !== 'cells' && v != null && typeof v === 'object')) throw new TypeError('Invalid comparison value')
+        return row
+      }
+      if (typeof row !== 'object') {
+        if (!scalar(row) || kind === 'proscons' || kind === 'chart') throw new TypeError('Invalid row')
+        if (!task) return row
+        row = { value: row }
+      }
+      if (Array.isArray(row) || Object.values(row).some(v => v != null && typeof v === 'object')) {
+        throw new TypeError('Unexpected nested row')
+      }
+      if (kind === 'steps' || kind === 'flow') {
+        const title = row.title || row.label || row.name
+        const detail = row.detail || row.note || row.desc || row.text || row.value
+        if (typeof (title || detail) !== 'string' || !(title || detail).trim() ||
+            (detail != null && typeof detail !== 'string')) throw new TypeError('Missing step')
+        return { ...row, title: title || detail, detail: title ? detail : undefined }
+      }
+      if (kind === 'proscons') {
+        const side = row.side ?? row.type
+        const text = row.text ?? row.value
+        if (!['pro', 'con'].includes(side) || (row.type && row.type !== side) || !scalar(text)) {
+          throw new TypeError('Ambiguous tradeoff')
+        }
+        return { side, text }
+      }
+      const label = row.label || row.key || row.name || row.title || (task ? String(index + 1).padStart(2, '0') : '')
+      const value = row.value ?? row.text
+      if (!scalar(value) || typeof label !== 'string' || (row.note != null && typeof row.note !== 'string')) throw new TypeError('Invalid label or value')
+      return { ...row, label, value }
+    }
+
     function normalizeCard(obj) {
+      // Bound both top-level cards and high-fanout articles before rendering.
+      if (['items', 'rows', 'points', 'pros', 'cons', 'columns', 'headers'].some(k =>
+        obj[k] != null && !Array.isArray(obj[k]))) throw new TypeError('Invalid collection')
+      const arrays = ['items','rows','points','pros','cons','details','notes','risks','followups','columns','headers']
+      if (arrays.reduce((n, k) => n + arr(obj[k]).length, 0) > 1000) throw new RangeError('Card too large')
+      if ([obj.title, obj.lead, obj.conclusion, obj.unit, ...arr(obj.columns || obj.headers)]
+          .some(v => v != null && typeof v === 'object')) throw new TypeError('Invalid card header')
       const kindAliases = {
         __proto__: null,
         summary: 'summary', kv: 'kv', points: 'summary', verdict: 'summary',
@@ -644,35 +817,37 @@ window.__ModuleLoader__.load({
       const kind = kindAliases[rawKind] || (items.some((it) => Array.isArray(it?.cells)) ? 'compare' : 'summary')
       if (kind === 'proscons' && !items.length && (obj.pros || obj.cons)) {
         items = [
-          ...arr(obj.pros).map((x) => ({ side: 'pro', text: String(x?.text ?? x) })),
-          ...arr(obj.cons).map((x) => ({ side: 'con', text: String(x?.text ?? x) })),
+          ...arr(obj.pros).map((x) => ({ side: 'pro', text: x?.text ?? x?.value ?? x })),
+          ...arr(obj.cons).map((x) => ({ side: 'con', text: x?.text ?? x?.value ?? x })),
         ]
       }
-      if (obj.details != null && (!Array.isArray(obj.details) || obj.details.some(d =>
-        typeof d !== 'string' && typeof (d?.body ?? d?.content) !== 'string'))) {
+      items = items.map((row, index) => normalizeRow(kind, row, index))
+      const evidence = obj.details ?? obj.notes ?? []
+      if (!Array.isArray(evidence) || evidence.some(d => typeof d !== 'string' &&
+          (typeof (d?.body ?? d?.content) !== 'string' || (d.title != null && typeof d.title !== 'string')))) {
         throw new TypeError('Invalid detail format')
       }
       const risks = typeof obj.risks === 'string' ? [obj.risks] : obj.risks ?? []
       if (!Array.isArray(risks) || risks.some(r => typeof r !== 'string' || !r.trim())) {
         throw new TypeError('Invalid risk format')
       }
-      if (['result', 'diagnosis', 'decision'].includes(kind)) {
-        const validRow = it => typeof it === 'string' || (
-          ['string', 'number', 'boolean'].includes(typeof (it.value ?? it.text)) &&
-          [it.label, it.note].every(v => v == null || typeof v === 'string'))
-        if (!items.length || !items.every(validRow)) throw new TypeError('Invalid task rows')
+      if (['result', 'diagnosis', 'decision'].includes(kind) && !items.length) {
+        throw new TypeError('Missing task rows')
       }
       if (kind === 'article') {
-        const lines = list => Array.isArray(list) && list.length && list.every(v => typeof v === 'string' && v.trim())
+        if (items.reduce((n, row) => n + arr(row.points).length + arr(row.more).length, 0) > 1000) {
+          throw new RangeError('Article too large')
+        }
+        const lines = list => Array.isArray(list) && list.every(v => typeof v === 'string' && v.trim())
         if (!obj.title || !items.length || items.some(row => typeof row.heading !== 'string' ||
-            !lines(row.points) || (row.more != null && !lines(row.more)) ||
+            !lines(row.points) || !row.points.length || (row.more != null && !lines(row.more)) ||
             [row.time, row.caption].some(v => v != null && typeof v !== 'string'))) {
           throw new TypeError('Invalid article')
         }
       }
       const visibleRisks = new Set(risks)
       const details = []
-      for (const d of arr(obj.details || obj.notes)) {
+      for (const d of evidence) {
         const title = String(d?.title ?? '')
         const body = typeof d === 'string' ? d : String(d?.body ?? d?.content ?? '')
         if (!body.trim()) continue
@@ -735,7 +910,7 @@ window.__ModuleLoader__.load({
       }))
     }
 
-    function comparison(card) {
+    function comparison(card, t) {
       const columns = card.columns.slice()
       const reserved = new Set(['name', 'label', 'option', 'best', 'recommended', 'tone', 'cells'])
       const keys = new Set(columns)
@@ -756,7 +931,7 @@ window.__ModuleLoader__.load({
       if (card.items.length * Math.max(width, columns.length, 1) > 10000) {
         throw new RangeError('comparison too large')
       }
-      while (columns.length < width) columns.push(`维度 ${columns.length + 1}`)
+      while (columns.length < width) columns.push(`${t('dimension')} ${columns.length + 1}`)
       const rows = card.items.map((item, i) => {
         const cells = Array.isArray(item) ? item : item.cells
         const name = typeof item === 'object' ? item.name ?? item.label ?? item.option : item
@@ -774,10 +949,10 @@ window.__ModuleLoader__.load({
 
     function CompareTable({ card, t }) {
       const { columns, rows } = card.table
-      return h('div', { className: 'dr-table-wrap' },
+      return h('div', { className: 'dr-table-wrap', tabIndex: 0, role: 'region', 'aria-label': card.title || t('tag.compare') },
         h('table', { className: 'dr-table' },
           h('thead', null, h('tr', null,
-            h('th', null, ''),
+            h('th', { scope: 'col' }, t('item')),
             columns.map((c, i) => h('th', { key: i }, rich(c, `c${i}`))))),
           h('tbody', null, rows.map((r, i) => h('tr', { key: i, className: r.best ? 'dr-best' : '' },
             h('td', null, h('span', { className: 'dr-rowname' },
@@ -849,19 +1024,20 @@ window.__ModuleLoader__.load({
         if (i > 0) nodes.push(h('span', { key: `a${i}`, className: 'dr-flow-arrow' }, '→'))
         nodes.push(h('div', { key: `n${i}`, className: 'dr-flow-node', style: { '--dr-accent': st.color } },
           h('div', { style: { fontWeight: 600, fontSize: '12.5px', color: 'var(--dr-text)' } }, rich(it.title ?? it.label ?? '', `ft${i}`)),
+          it.meta ? h('span', { className: 'dr-step-meta' }, String(it.meta)) : null,
           it.detail ? h('div', { style: { fontSize: '11.5px', color: 'var(--dr-muted)', marginTop: '2px' } }, rich(it.detail, `fd${i}`)) : null))
         return nodes
       }))
     }
 
     function ProsCons({ items, t }) {
-      const pros = items.filter((it) => (typeof it === 'object' && it !== null ? (it.side === 'pro' || it.type === 'pro') : true))
-      const cons = items.filter((it) => (typeof it === 'object' && it !== null ? (it.side === 'con' || it.type === 'con') : false))
+      const pros = items.filter(it => it.side === 'pro')
+      const cons = items.filter(it => it.side === 'con')
       const renderCol = (list, label, mark, color) => h('div', { className: 'dr-pc-col' },
         h('div', { className: 'dr-pc-head' }, h('span', { className: 'dr-pc-dot', style: { background: color } }), label),
         list.map((it, i) => h('div', { key: i, className: 'dr-pc-item' },
           h('span', { className: 'dr-pc-mark' }, mark),
-          h('span', null, rich(typeof it === 'string' ? it : (it.text ?? it.value ?? ''), `pc${mark}${i}`)))))
+          h('span', null, rich(it.text, `pc${mark}${i}`)))))
       return h('div', { className: 'dr-pc' },
         renderCol(pros, t('pro'), '+', toneColor('good')),
         renderCol(cons, t('con'), '−', toneColor('bad')))
@@ -876,20 +1052,13 @@ window.__ModuleLoader__.load({
       }))
     }
 
-    function pickField(obj, keys, fallback = '') {
-      for (const k of keys) {
-        if (obj[k] !== undefined && obj[k] !== null) return obj[k]
-      }
-      return fallback
-    }
-
     function cardToPlainText(card, full, t) {
       const lines = []
       if (card.title) lines.push(`【${card.title}】`)
       if (card.lead) lines.push(card.lead)
       if (card.kind === 'compare') {
         const { columns, rows } = card.table
-        lines.push(['项目', ...columns].join(' | '))
+        lines.push([t('item'), ...columns].join(' | '))
         for (const row of rows) lines.push([row.name + (row.best ? ' ★' : ''), ...row.cells].join(' | '))
       } else {
         for (const it of card.items) {
@@ -899,10 +1068,10 @@ window.__ModuleLoader__.load({
               for (const point of it.points) lines.push('- ' + point)
               if (full) for (const point of it.more || []) lines.push('- ' + point)
             } else if (card.kind === 'chart') lines.push(`${it.label}: ${it.value}${card.unit}`)
-            else if (card.kind === 'metrics') lines.push(`${it.label ?? ''}: ${pickField(it, ['value'], '')}${it.unit ? it.unit : ''}${it.delta ? ` (${it.delta})` : ''}`)
+            else if (card.kind === 'metrics') lines.push(`${it.label ? it.label + ': ' : ''}${it.value}${it.unit ? it.unit : ''}${it.delta ? ` (${it.delta})` : ''}`)
             else if (card.kind === 'steps' || card.kind === 'flow') lines.push(`${it.title || it.label || ''}${it.meta ? ` [${it.meta}]` : ''}${it.detail ? ` — ${it.detail}` : ''}`)
-            else if (card.kind === 'proscons') lines.push(`${it.side === 'con' ? '缺点' : '优点'}: ${it.text || it.value || ''}`)
-            else lines.push(`${it.label || it.title || ''}: ${pickField(it, ['value', 'text'], '')}${it.note ? `（${it.note}）` : ''}`)
+            else if (card.kind === 'proscons') lines.push(`${t(it.side)}: ${it.text}`)
+            else lines.push(`${it.label ? it.label + ': ' : ''}${it.value}${it.note ? `（${it.note}）` : ''}`)
           } else lines.push(String(it))
         }
       }
@@ -931,7 +1100,18 @@ window.__ModuleLoader__.load({
         clearTimeout(copyTimer.current)
         clearTimeout(followTimer.current)
       }, [])
-      const parsed = useMemo(() => parseCard(props.code), [props.code])
+      const parsed = useMemo(() => parseCard(props.code, t), [props.code, props.localeId])
+
+      const copyLabel = mode => copyState === mode + ':ok' ? t('copied') :
+        copyState === mode + ':fail' ? t('copyFail') : t(mode)
+      async function copy(mode, value) {
+        try {
+          await navigator.clipboard.writeText(value)
+          setCopyState(mode + ':ok')
+        } catch { setCopyState(mode + ':fail') }
+        clearTimeout(copyTimer.current)
+        copyTimer.current = setTimeout(() => setCopyState('idle'), 1500)
+      }
 
       if (!parsed.ok) {
         if (props.streaming) {
@@ -941,6 +1121,8 @@ window.__ModuleLoader__.load({
         return h('div', { className: 'dr-card', 'data-dr-theme': theme },
           h('details', { open: true, className: 'dr-details', style: { borderTop: 'none', marginTop: 0, paddingTop: 0 } },
             h('summary', null, h('span', { className: 'dr-chevron' }, '▸'), t('parseFail')),
+            h('button', { type: 'button', className: 'dr-iconbtn', 'aria-live': 'polite', 'data-copy': 'source',
+              onClick: () => copy('source', String(props.code ?? '')) }, copyLabel('source')),
             h('div', { className: 'dr-detail-block' },
               h('div', { className: 'dr-detail-body', style: { fontFamily: 'monospace' } }, String(props.code || '')))))
       }
@@ -975,7 +1157,7 @@ window.__ModuleLoader__.load({
           }
           // A stale insertion range must never cause a full draft replacement.
           const ok = span != null && actions?.insertText
-            ? await actions.insertText(q, span)
+            ? await actions.insertText(span.start > 0 && span.start === span.end ? '\n' + q : q, span)
             : await actions.setDraft(q)
           if (ok === false) throw new Error('draft rejected')
           label = '✓ ' + t('draftFilled')
@@ -995,23 +1177,16 @@ window.__ModuleLoader__.load({
           card.title ? h(card.kind === 'article' ? 'h2' : 'span', { className: 'dr-title' }, rich(card.title, 'title')) : null,
           h('div', { className: 'dr-head-right' },
             card.kind === 'article' && card.items.some(it => it.more?.length) ? h('button', {
-              type: 'button', className: 'dr-iconbtn dr-expand',
+              type: 'button', className: 'dr-iconbtn dr-expand', 'aria-expanded': expanded,
               onClick: () => {
                 articleRef.current.querySelectorAll('.dr-chapter details').forEach(d => { d.open = !expanded })
                 updateExpanded()
               },
             }, t(expanded ? 'collapseAll' : 'expandAll')) : null,
             (card.details.length || (card.kind === 'article' && card.items.some(it => it.more?.length)) ? ['brief', 'full'] : ['copy']).map(mode => h('button', {
-              key: mode, type: 'button', className: 'dr-iconbtn', 'data-copy': mode,
-              onClick: async () => {
-                try {
-                  await navigator.clipboard.writeText(cardToPlainText(card, mode === 'full', t))
-                  setCopyState(mode + ':ok')
-                } catch { setCopyState(mode + ':fail') }
-                clearTimeout(copyTimer.current)
-                copyTimer.current = setTimeout(() => setCopyState('idle'), 1500)
-              },
-            }, copyState === mode + ':ok' ? t('copied') : copyState === mode + ':fail' ? t('copyFail') : t(mode))))) : null,
+              key: mode, type: 'button', className: 'dr-iconbtn', 'aria-live': 'polite', 'data-copy': mode,
+              onClick: () => copy(mode, cardToPlainText(card, mode === 'full', t)),
+            }, copyLabel(mode))))) : null,
         card.lead ? h('p', { className: 'dr-lead' }, rich(card.lead, 'lead')) : null,
         card.risks.length ? h('aside', { className: 'dr-risks' },
           h('strong', null, '⚠ ' + t('risks')),
@@ -1039,6 +1214,7 @@ window.__ModuleLoader__.load({
         const snap = useSyncExternalStore(subscribe, getSnapshot)
         const localeId = useLocaleId(localeService)
         const t = makeT(localeId)
+        const lang = String(localeId).toLowerCase().startsWith('zh') ? 'zh' : 'en'
         const [pendingLevel, setPendingLevel] = useState(null)
         const [errorMsg, setErrorMsg] = useState('')
         const busyRef = useRef(false)
@@ -1092,23 +1268,43 @@ window.__ModuleLoader__.load({
           ['off', t('level.off')],
         ]
         const note = !loading && !writable ? t('dock.readonly') : errorMsg
-        return h('div', { className: 'dr-dock-wrap' },
+        return h('div', { className: 'dr-dock-wrap', 'data-lang': lang },
           h('div', {
-            className: 'dr-dock', 'data-dr-theme': theme,
+            className: 'dr-dock', 'data-dr-theme': theme, lang,
+            role: 'group', 'aria-label': t('dock.title'), 'aria-busy': !!pendingLevel,
             title: loading ? t('dock.unavailable') : t('dock.hint'),
           },
-          h('span', { className: 'dr-dock-label' }, `⚡ ${t('dock.title')}`),
+          h('span', { className: 'dr-dock-label' }, t('dock.title')),
+          h('select', {
+            className: 'dr-level', value: effective, title: t('dock.title') + ' · ' + t('level.' + effective),
+            'aria-label': t('dock.title'), disabled: !writable, onChange: ev => choose(ev.target.value),
+          }, options.map(([key, label]) => h('option', { key, value: key }, label))),
+          h('svg', { className: 'dr-level-icon', width: 16, height: 16, viewBox: '0 0 16 16', 'aria-hidden': true },
+            h('path', { d: 'M2 3h12M2 8h9M2 13h6', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round' })),
           options.map(([key, label]) => h('button', {
             key, type: 'button',
             className: `dr-dock-btn${effective === key && !loading ? ' dr-active' : ''}`,
             'aria-pressed': effective === key && !loading ? 'true' : 'false',
             disabled: loading || !writable,
             onClick: () => choose(key),
+            onKeyDown: event => {
+              const controls = event.currentTarget.parentElement.querySelectorAll('.dr-dock-btn')
+              const i = options.findIndex(([id]) => id === key)
+              const next = { ArrowLeft: (i + controls.length - 1) % controls.length,
+                ArrowRight: (i + 1) % controls.length, Home: 0, End: controls.length - 1 }[event.key]
+              if (next == null) return
+              event.preventDefault()
+              controls[next].focus()
+            },
           }, label)),
-          h('select', {
-            className: 'dr-theme', value: theme, title: t('theme'), 'aria-label': t('theme'),
-            onChange: e => chooseTheme(e.target.value),
-          }, themes.map(key => h('option', { key, value: key }, t(key))))),
+          h('div', { className: 'dr-theme-control' },
+            h('select', {
+              className: 'dr-theme', value: theme, title: t('theme') + ' · ' + t(theme), 'aria-label': t('theme'),
+              onChange: ev => chooseTheme(ev.target.value),
+            }, themes.map(key => h('option', { key, value: key }, t(key)))),
+            h('svg', { width: 16, height: 16, viewBox: '0 0 16 16', 'aria-hidden': true },
+              h('circle', { cx: 8, cy: 8, r: 6, stroke: 'currentColor', strokeWidth: 1.5, fill: 'none' }),
+              h('path', { d: 'M8 2a6 6 0 0 0 0 12Z', fill: 'currentColor' })))),
           note ? h('div', { className: 'dr-dock-note', role: 'alert' }, note) : null)
       }
       return DensityDock
