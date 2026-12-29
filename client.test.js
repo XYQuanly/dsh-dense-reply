@@ -168,20 +168,21 @@ test('legacy warning details are promoted without hiding normal evidence', async
 test('prompt keeps explicit user formats and verification ahead of shortcuts', () => {
   for (const level of ['auto', 'compact', 'balanced', 'visual']) {
     const prompt = buildPrompt({ enabled: true, level, customInstruction: 'CUSTOM' })
-    assert.match(prompt, /遵循用户指定的输出格式/)
-    assert.match(prompt, /实际执行、核实或用户要求查证时正常使用工具/)
-    assert.match(prompt, /风险和必要条件必须常显/)
-    assert.match(prompt, /每轮结合上下文重新判断/)
+    assert.match(prompt, /遵循.*指定格式/)
+    assert.match(prompt, /执行.*外部查证.*使用工具/)
+    assert.match(prompt, /风险、失败和未验证项常显/)
+    assert.match(prompt, /每轮.*上下文.*主目标/)
     assert.match(prompt, /不输出分类/)
-    assert.match(prompt, /混合任务按主目标排序/)
-    assert.match(prompt, /答完即停/)
+    assert.match(prompt, /只问能否断定原因.*判断.*缺证/)
+    assert.match(prompt, /查值只.*字段/)
     assert.doesNotMatch(prompt, /默认写 4 节|只给一张 article/)
     assert.ok(prompt.endsWith('CUSTOM'))
     assert.doesNotMatch(prompt, /undefined/)
     const example = prompt.split('```dense')[1].split('```')[0]
     const card = render(example)
-    assert.equal(card.nodes[0].props['data-dense-kind'], 'result')
-    assert.match(card.text, /移动端未测/)
+    assert.equal(card.nodes[0].props['data-dense-kind'], 'article')
+    assert.match(card.text, /限制/)
+    assert.ok(card.nodes.some(n => n.type === 'details'))
   }
   assert.equal(buildPrompt({ enabled: false, customInstruction: 'CUSTOM' }), '')
 })
@@ -234,9 +235,27 @@ test('ordinary Chinese prose breaks only between sentences and is reversible', (
 test('each density retains scope, attribution and explicit deliverable constraints', () => {
   for (const level of ['auto','balanced','compact','visual']) {
     const prompt = buildPrompt({ enabled:true, level })
-    for (const phrase of ['原文已直接列值','衍生值','最关键的缺证','来源','实际工具结果',
-      '短答、卡片、用户指定格式和成品不加外层标题','## 具体主题','### 短标题']) {
+    for (const phrase of ['衍生值','来源','按实报结果','diagnosis','decision','result',
+      '短答、指定格式、成品和卡片不加外层标题','## 具体主题','### 小标题']) {
       assert.ok(prompt.includes(phrase), phrase)
     }
   }
+})
+
+test('built-in instruction budget and catalogue selection are stable', () => {
+  for (const level of ['compact','balanced','auto','visual']) {
+    const settings = {enabled:true, level}
+    const prompt = buildPrompt(settings)
+    const extra = ['auto','visual'].includes(level)
+    // Bytes are a deterministic regression guard, never reported as provider tokens.
+    assert.ok(Buffer.byteLength(prompt) <= (extra ? 2300 : 1900))
+    for (const kind of ['chart','compare','metrics','steps','flow','proscons']) {
+      assert.equal(prompt.includes(kind), extra)
+    }
+    assert.equal(buildPrompt(settings), prompt)
+    const customInstruction = 'A'.repeat(800)
+    assert.ok(buildPrompt({...settings,customInstruction}).endsWith(customInstruction))
+    assert.equal(buildPrompt({...settings,enabled:false,customInstruction}), '')
+  }
+  assert.equal(buildPrompt({enabled:true,level:'unknown'}),buildPrompt({enabled:true,level:'balanced'}))
 })

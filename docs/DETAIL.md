@@ -1,4 +1,6 @@
-## Dense Reply 0.4.0
+## Dense Reply 0.4.1
+
+Balanced and Compact use a shorter prompt. Auto and Visual also include instructions for charts and comparisons. Existing cards still render.
 
 Read long answers with larger headings, chapter summaries and collapsible lists.
 
