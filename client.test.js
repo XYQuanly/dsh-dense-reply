@@ -171,6 +171,11 @@ test('prompt keeps explicit user formats and verification ahead of shortcuts', (
     assert.match(prompt, /遵循用户指定的输出格式/)
     assert.match(prompt, /实际执行、核实或用户要求查证时正常使用工具/)
     assert.match(prompt, /风险和必要条件必须常显/)
+    assert.match(prompt, /每轮结合上下文重新判断/)
+    assert.match(prompt, /不输出分类/)
+    assert.match(prompt, /混合任务按主目标排序/)
+    assert.match(prompt, /答完即停/)
+    assert.doesNotMatch(prompt, /默认写 4 节|只给一张 article/)
     assert.ok(prompt.endsWith('CUSTOM'))
     assert.doesNotMatch(prompt, /undefined/)
     const example = prompt.split('```dense')[1].split('```')[0]
