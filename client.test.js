@@ -215,3 +215,28 @@ test('article preserves timestamps and all section evidence in full copy', async
   await card.nodes.find(n => n.props?.['data-copy'] === 'full').props.onClick()
   assert.match(card.copied, /Intro[\s\S]*01:00[\s\S]*B[\s\S]*C[\s\S]*02:00[\s\S]*E/)
 })
+
+test('ordinary Chinese prose breaks only between sentences and is reversible', () => {
+  const source = readFileSync(new URL('./client.js', import.meta.url), 'utf8')
+  const start = source.indexOf('function splitParagraph(')
+  const end = source.indexOf('// The native path', start)
+  const split = vm.runInNewContext(source.slice(start, end) + '\nsplitParagraph')
+  const plain = ('示例文本'.repeat(17) + '。').repeat(3)
+  const display = split(plain)
+  assert.equal(display.split('\n').length, 3)
+  assert.equal(display.replaceAll('\n', ''), plain)
+  for (const text of ['短句。', '“' + plain + '”', plain + 'https://example.org',
+    plain + '\n原文换行', JSON.stringify({text:plain}), '（' + plain + '）']) {
+    assert.equal(split(text), text)
+  }
+})
+
+test('each density retains scope, attribution and explicit deliverable constraints', () => {
+  for (const level of ['auto','balanced','compact','visual']) {
+    const prompt = buildPrompt({ enabled:true, level })
+    for (const phrase of ['原文已直接列值','衍生值','最关键的缺证','来源','实际工具结果',
+      '短答、卡片、用户指定格式和成品不加外层标题','## 具体主题','### 短标题']) {
+      assert.ok(prompt.includes(phrase), phrase)
+    }
+  }
+})

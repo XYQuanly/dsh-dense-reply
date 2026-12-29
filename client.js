@@ -89,6 +89,20 @@ window.__ModuleLoader__.load({
       return parts.join('\n')
     }
 
+    // Only break ordinary, unquoted Chinese prose at complete sentences.
+    function splitParagraph(text) {
+      if (text.length < 150 || /[\r\n“”「」『』【】（）(){}\[\]"<>\x60]|:\/\//.test(text)) return text
+      const lines = []
+      let start = 0
+      for (let i = 0; i < text.length; i++) {
+        if (text[i] === '。' && i - start >= 52 && text.length - i > 32) {
+          lines.push(text.slice(start, i + 1))
+          start = i + 1
+        }
+      }
+      return [...lines, text.slice(start)].join('\n')
+    }
+
     // The native path keeps DSH in charge of selection, Markdown, files, and copy.
     // Only completed assistant body blocks carry this source marker in 0.4.0-rc.1.
     // Preserve the original nodes and Markdown. Only add a disclosure to a
@@ -97,26 +111,43 @@ window.__ModuleLoader__.load({
       const source = '[data-chat-flow-kind="assistant-step"]:not([data-chat-group-part="reasoning"]) div[data-text-interaction-source]:not([data-markdown-variant])'
       const buttons = new Set()
       const formatted = new Map()
+      const headings = new Set()
       function restore(node, previous) {
         if (node.data === previous.display) node.data = previous.raw
         node.parentElement?.removeAttribute('data-dr-lines')
         formatted.delete(node)
       }
+      function isStandaloneLabel(el) {
+        const title = el.firstElementChild
+        const text = el.textContent.trim()
+        return text.length > 0 && text.length <= 80 && title?.matches('strong') &&
+          title.textContent.trim() === text && !title.querySelector('a,code,button') &&
+          [...el.children].every(child => child === title || buttons.has(child))
+      }
       const inspect = root => {
         if (root.querySelector('[data-markdown-variant="compact"]')) return
-        for (const li of root.querySelectorAll(':scope > :is(ul,ol) > li')) {
-          if (li.querySelector(':not(strong)')) continue
-          const node = li.lastChild
+        const paragraphs = root.querySelector(':scope > :is(h2,h3,ul,ol), :scope > p > strong')
+          ? ':scope > p, ' : ''
+        for (const block of root.querySelectorAll(paragraphs + ':scope > :is(ul,ol) > li')) {
+          if (block.tagName === 'P' && block.childNodes.length !== 1) continue
+          if (block.querySelector(':not(strong)')) continue
+          const node = block.lastChild
           if (node?.nodeType !== 3 || formatted.has(node)) continue
           const raw = node.data
-          const display = splitEnumeration(raw)
+          const display = block.tagName === 'P' ? splitParagraph(raw) : splitEnumeration(raw)
           if (display === raw) continue
           formatted.set(node, { raw, display })
-          li.setAttribute('data-dr-lines', '')
+          block.setAttribute('data-dr-lines', '')
           node.data = display
         }
         for (const heading of root.querySelectorAll(':scope > :is(h2,h3,h4,p)')) {
           const list = heading.nextElementSibling
+          // A bold run followed by ordinary text is an inline label, not a heading.
+          if (heading.tagName === 'P' && list?.matches('ul,ol') &&
+              isStandaloneLabel(heading)) {
+            heading.setAttribute('data-dr-heading', '')
+            headings.add(heading)
+          }
           if (!list?.matches('ul,ol') || heading.querySelector('button,a,input,code')) continue
           const label = heading.textContent.trim()
           if (!label || label.length > 80 || list.textContent.length < 90) continue
@@ -146,6 +177,13 @@ window.__ModuleLoader__.load({
             })
           }
         }
+        for (const el of headings) {
+          if (!el.isConnected || !el.closest(source) ||
+              !el.nextElementSibling?.matches('ul,ol') || !isStandaloneLabel(el)) {
+            el.removeAttribute('data-dr-heading')
+            headings.delete(el)
+          }
+        }
         for (const button of buttons) {
           if (!button.isConnected || !button.closest(source)) {
             button.remove()
@@ -172,6 +210,8 @@ window.__ModuleLoader__.load({
         observer.disconnect()
         buttons.forEach(button => button.remove())
         buttons.clear()
+        headings.forEach(el => el.removeAttribute('data-dr-heading'))
+        headings.clear()
         formatted.forEach((previous, node) => restore(node, previous))
       }
       refresh()
@@ -201,6 +241,9 @@ window.__ModuleLoader__.load({
   }
   & > :is(h1,h2) { font-size: clamp(24px, 1.8rem, 32px); }
   & > :is(h1,h2):first-child { margin-top: 0; }
+  & > h2:not(:first-child), & > h3:not(:first-child) {
+    margin-block: 1.05em .38em;
+  }
   & > :is(h3,h4) { font-size: max(1.28rem, 20px); }
   & > :is(h3,h4)::before {
     content: ""; display:inline-block; width:4px; height:.9em; margin-right:.55em;
@@ -216,9 +259,12 @@ window.__ModuleLoader__.load({
     border-inline-start: 4px solid var(--dr-em);
     border-radius: 0 8px 8px 0; padding: .7em 1em; font-size: max(1.07rem,17px);
   }
-  & li[data-dr-lines] { white-space: pre-line; }
+  & > p[data-dr-lines], & li[data-dr-lines] { white-space: pre-line; }
   & li[data-dr-lines] > strong:first-child { font-size:1.06em; }
-  & > p:first-child:has(> strong:first-child):has(+ p > strong:first-child) {
+  & > p:first-child:not([data-dr-heading]):has(> strong:first-child):has(+ p > strong:first-child),
+  & > p:first-child:not([data-dr-heading]):has(> strong:first-child):has(+ :is(h3,ol,ul)),
+  & > p:first-child:has(+ div > table):not(:has(a,code)),
+  & > p:first-child:has(+ p > strong:only-child):has(~ p:nth-of-type(4)):not(:has(a,code)) {
     border-inline-start:4px solid var(--dr-em); background:color-mix(in srgb,var(--dr-em) 9%,transparent);
     padding:12px 16px; border-radius:0 9px 9px 0; font-size:17px;
   }
@@ -230,10 +276,38 @@ window.__ModuleLoader__.load({
   }
   & .dr-native-toggle::before { content:'−'; }
   & .dr-native-toggle[aria-expanded="false"]::before { content:'+'; }
-  & > p:has(> .dr-native-toggle) { margin: 24px 0 10px; line-height:1.45; }
-  & > p:has(> .dr-native-toggle) > strong,
-  & > p:has(> strong:only-child):has(+ :is(ul,ol)) > strong:only-child {
-    color: var(--dr-ink); font-size: 1.32em; border-inline-start:4px solid var(--dr-em); padding-inline-start:10px;
+  & > p[data-dr-heading] { margin: 1.1em 0 .35em; line-height:1.45; }
+  & > p[data-dr-heading]:first-child { margin-top:0; }
+  & > p[data-dr-heading] > strong {
+    color: var(--dr-ink); font-size: 1.28em; border-inline-start:4px solid var(--dr-em); padding-inline-start:10px;
+  }
+  & > ol:has(> li:nth-child(3)) > li {
+    padding-inline-start:.36em;
+    line-height:1.7;
+  }
+  & > ol:has(> li:nth-child(3)) > li + li {
+    padding-top:.45em;
+    border-top:1px solid color-mix(in srgb,var(--dr-ink) 11%,transparent);
+  }
+  & > :is(ul,ol) > li > strong:first-child { font-weight: 720; }
+  & > div:has(> table), & > table {
+    max-inline-size:100%;
+    overflow-x:auto;
+    font-variant-numeric:tabular-nums;
+  }
+  & > :is(div:has(> table),table) :is(td,th) {
+    font-size: max(.96rem,15px);
+    line-height:1.55;
+    vertical-align:top;
+  }
+  & > :is(div:has(> table),table) th {
+    background:color-mix(in srgb,var(--dr-em) 10%,transparent);
+    font-weight:700;
+  }
+  @media (max-width: 660px) {
+    & > :is(h1,h2) { font-size:24px; }
+    & > :is(h3,h4) { font-size:19px; }
+    & > :is(h1,h2):first-child + p { padding:.55em .72em; }
   }
 }
 `
