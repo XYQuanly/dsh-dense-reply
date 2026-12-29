@@ -1,5 +1,5 @@
 window.__ModuleLoader__.load({
-  id: '@local/dsh-dense-reply',
+  id: 'dsh-dense-reply',
   factory(require) {
     const React = require('react')
     const h = React.createElement
@@ -1795,7 +1795,7 @@ window.__ModuleLoader__.load({
           ctx.slots.inject('conversation.chat.markdown.fence', () => ctx.slots.register({
             name: 'conversation.chat.markdown.fence',
             key,
-            id: `@local/dsh-dense-reply/fence-${key}`,
+            id: `dsh-dense-reply/fence-${key}`,
             order: 0,
           }, FenceLayer))
         }

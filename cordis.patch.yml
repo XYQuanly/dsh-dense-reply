@@ -1,6 +1,6 @@
 - insert:
     - id: dense-reply
-      name: '@local/dsh-dense-reply'
+      name: 'dsh-dense-reply'
       config:
         enabled: true
         level: balanced
