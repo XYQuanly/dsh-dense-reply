@@ -143,7 +143,16 @@ window.__ModuleLoader__.load({
       thinking: ['正在整理思路', 'Considering the next step'],
       tools: ['正在处理', 'Working on your request'],
     }
-    const attention = /[?？⚠]|失败|异常|风险|出错|错误|无法|不能|不可用|不成功|未成功|未通过|未完成|未验证|未确认|不支持|中断|停止|中止|阻塞|超时|拒绝|权限|请你|请确认|需要你|等待|是否继续|需授权|需确认|缺少|缺失|未找到|没有找到|警告|删除|覆盖(?!率|范围|统计|情况)|不可逆|\b(?:fail\w*|error|cannot|unable|blocked|warning|risk|permission|denied|confirm|approval|waiting|interrupted|timeout|unverified|missing|unsupported|delete|overwrite)\b/i
+    // A failed check with more tools to run is not by itself a request for help.
+    // Keep explicit decisions, blockers and destructive operations outside the fold.
+    const decision = /[?？⚠]|请(?:你|您|先)?(?:确认|选择|允许|授权|提供|批准|决定|输入)|(?:需要|等待|等候)(?:你|您|用户|人工)(?:的)?(?:确认|选择|授权|批准|决定|输入|提供|操作|介入)|是否继续|\b(?:please (?:confirm|approve|choose|provide|authorize)|(?:need|waiting for|requires?) (?:your|user) (?:approval|confirmation|input|permission))\b/i
+    const blocker = /(?:无法|不能|没法)(?:再|继续)?(?:继续|推进|执行下一步|完成任务)|(?:任务|流程|操作)(?:已|被)?(?:阻塞|中止|暂停|中断)|\b(?:cannot proceed|cannot continue|unable to proceed|task is blocked)\b/i
+    // “覆盖” also means coverage. Require an operation or a concrete target.
+    const destructive = /不可逆|无法撤销|删除|\b(?:irreversible|delete|overwrite)\b/i
+    const overwrite = /(?:即将|将要|将会|将|准备|打算|直接|强制|正在|会|要|执行|已|尝试)覆盖(?!率|范围|统计|情况|不足|不够|测试|缺口)|覆盖(?:掉|写入|原有|原始|现有|已有|本地|原|目标|旧|该|此|这个|同名|指定|当前的?)?(?:文件|数据|内容|配置|设置|目录|记录|版本|备份|代码|路径|文档|报告|磁盘|分区|仓库|[A-Za-z]:[\\/]|[./\\][\w.-]+|[\w-]+\.[a-z0-9]+)/i
+    function needsAttention(text, tool) {
+      return tool === 'questions' || decision.test(text) || blocker.test(text) || destructive.test(text) || overwrite.test(text)
+    }
     function progressLabel(text, action, lang) {
       // Use the latest intent, not a file path or a quotation of past success.
       const intent = text.split(/[。；！\n]|[.!;] /).filter(Boolean).at(-1) || ''
@@ -159,11 +168,29 @@ window.__ModuleLoader__.load({
       const flow = '[data-chat-flow]:not([data-step-process-content])'
       const rows = '[data-chat-flow-kind],[data-step-process],[data-chat-running]'
       const own = '[data-dr-progress]'
+      // DSH renders decisions in the composer. Also protect inline decisions,
+      // including those mounted after an ordinary tool group has been folded.
+      const protectedUI = [
+        '[data-approval-key]', '[data-question-key]', '[data-plan-review-key]',
+        '[data-process-activity="questions"]', '[data-tool="ask_user_question"]',
+        '[role="alert"]', '[role="dialog"]', '[role="alertdialog"]',
+        'input:not([type="hidden"])', 'textarea', 'select', '[contenteditable="true"]',
+        '[role="checkbox"]', '[role="radio"]', '[role="switch"]',
+        ':is(button,[role="button"]):not([data-process-activity],[aria-expanded],[data-tool] *,[data-variant="think"] *)'
+      ].join(',')
+      function passiveRow(el) {
+        const kind = el.dataset.chatFlowKind
+        const process = el.hasAttribute('data-step-process') || kind === 'tool-call' ||
+          (kind === 'assistant-step' && el.dataset.chatGroupPart === 'reasoning')
+        return process && !el.hidden && !el.hasAttribute('data-turn-process-hidden') &&
+          !el.matches(protectedUI) && !el.querySelector(protectedUI)
+      }
       const pending = new Map()
       const states = new Map()
       let queued = false
-      const clear = state => {
-        state.panel?.remove()
+      const clear = (state, keepPanel = false) => {
+        state.draftWatch?.disconnect()
+        if (!keepPanel) state.panel?.remove()
         for (const el of state.marked) el.removeAttribute('data-dr-stage')
         state.marked.clear()
       }
@@ -199,15 +226,16 @@ window.__ModuleLoader__.load({
           const sources = el.querySelectorAll('div[data-text-interaction-source]:not([data-markdown-variant])')
           const source = sources[0]
           const text = source?.textContent.trim()
-          // DSH only adds the interaction marker after streaming. Until a tool
-          // confirms narration, keep the native paragraph visible inside the panel.
+          // A settled reply without a following activity may be the final answer.
+          // Leave it in its native row even if DSH hasn't cleared the running flag.
           const streaming = el.querySelector('[data-streaming]')
           if (active && !laterReply && lastActivity !== 'questions' && (!tool || streaming) && !el.hidden && !el.hasAttribute('data-turn-process-hidden') &&
               !el.querySelector('button:not([data-dr-progress] button),video,audio,[role="alert"],.dr-card,[data-markdown-variant]') &&
-              (streaming || (sources.length === 1 && text && text.length <= 320))) {
+              (streaming || (lastActivity && lastActivity !== 'thinking' && sources.length === 1 && text && text.length <= 320))) {
             const body = streaming || source
             if (body.querySelectorAll('p').length === 1 &&
-                !body.querySelector('h1,h2,h3,h4,h5,h6,ul,ol,blockquote,pre,table,img,textarea,hr')) draft = el
+                body.textContent.trim() && body.textContent.length <= 320 &&
+                !body.querySelector('a,button,svg,math,h1,h2,h3,h4,h5,h6,ul,ol,blockquote,pre,table,img,textarea,hr')) draft = el
           }
           const simple = sources.length === 1 && source.childElementCount === 1 &&
             !el.querySelector('button:not([data-dr-progress] button),video,audio,[role="alert"]') &&
@@ -215,7 +243,7 @@ window.__ModuleLoader__.load({
             !el.querySelector('[data-streaming],.dr-card,[data-markdown-variant="compact"]')
           if (tool && simple && text && text.length <= 320 && (active || laterReply) &&
               !el.hasAttribute('data-turn-process-hidden') && !el.hidden) {
-            const alert = tool === 'questions' || attention.test(text)
+            const alert = needsAttention(text, tool)
             records.unshift({ el, text, alert })
             if (!laterReply) lastText = text
           }
@@ -223,9 +251,16 @@ window.__ModuleLoader__.load({
           tool = null
         }
         const normal = records.filter(r => !r.alert)
-        if (!records.length && !draft) return
-        const live = active && lastActivity !== 'questions'
-        const anchor = draft || (active ? normal.at(-1) : normal[0])?.el || records.at(-1)?.el
+        const native = active ? nodes.filter(passiveRow) : []
+        if (!records.length && !draft && !native.length) return
+        const waiting = active && lastActivity === 'questions'
+        const live = active && !waiting
+        const detailCount = normal.length + native.length
+        // Include the elapsed-time strip in the disclosure, but don't count it as a step.
+        if (active && detailCount && !running.querySelector(protectedUI)) native.push(running)
+        // A live panel must be a sibling of the flow rows. A sticky child of an
+        // assistant row is constrained by that row and scrolls away with it.
+        const anchor = normal[0]?.el
         const nativeOpen = toggle?.getAttribute('aria-expanded') === 'true'
         if (!state) {
           state = { marked: new Set(), header, root }
@@ -236,51 +271,79 @@ window.__ModuleLoader__.load({
         state.nativeOpen = nativeOpen
         state.active = active
         if (draft || records.at(-1)?.alert) lastText = ''
-        const title = live ? progressLabel(lastText, lastActivity, lang) : ''
+        const title = active ? progressLabel(lastText, lastActivity, lang) : ''
         const explanation = live && lastText && lastText.length <= 68 && !/[a-zA-Z_\\/`{}<>]|接口|进程|端口|目录|依赖|配置项|参数|脚本|令牌|凭证|协议|编译|网关|服务端|客户端|终端|缓存/.test(lastText) ? lastText : ''
-        const signature = [title, explanation, !!draft, normal.length, state.open, lang].join('|')
-        if (state.signature === signature && state.panel?.parentElement === anchor &&
-            state.marked.size === records.length + Number(!!draft) && records.every(r =>
+        const signature = [title, explanation, !!draft, normal.length, detailCount, state.open, lang].join('|')
+        const positioned = active ? header.nextElementSibling === state.panel : state.panel?.parentElement === anchor
+        if (state.signature === signature && positioned && state.draft === draft &&
+            state.marked.size === records.length + Number(!!draft) + native.length &&
+            native.every(el => state.marked.has(el)) && records.every(r =>
               state.marked.has(r.el) && r.alert === (r.el.dataset.drStage === 'notice'))) return
         const focused = state.panel?.contains(document.activeElement)
-        clear(state)
+        const reuse = live && positioned && state.panel?.dataset.drProgress === 'live'
+        clear(state, reuse)
         state.signature = signature
+        state.draft = draft
         for (const record of records) if (record.alert) mark(state, record.el, 'notice')
-        if (!live && !normal.length) return
-        const panel = document.createElement('div')
-        panel.dataset.drProgress = title ? 'live' : 'history'
-        if (title) {
+        if (!active && !normal.length) return
+        const panel = reuse ? state.panel : document.createElement('div')
+        panel.dataset.drProgress = waiting ? 'waiting' : live ? 'live' : 'history'
+        if (reuse) {
+          // Keep the waveform running across tool updates and disclosure toggles.
+          panel.firstElementChild.lastChild.data = title
+          panel.querySelectorAll('p,button').forEach(child => child.remove())
+        } else if (title) {
           const label = document.createElement('div')
           label.className = 'dr-progress-label'
           label.setAttribute('role', 'status')
           const wave = document.createElement('span')
           wave.setAttribute('aria-hidden', 'true')
           for (let i = 0; i < 3; i++) wave.append(document.createElement('i'))
-          label.append(wave, document.createTextNode(title))
+          if (live) label.append(wave)
+          label.append(document.createTextNode(title))
           panel.append(label)
-          if (explanation && explanation !== title) {
-            const why = document.createElement('p')
-            why.textContent = explanation
-            panel.append(why)
-          }
+        }
+        if (explanation && explanation !== title) {
+          const why = document.createElement('p')
+          why.textContent = explanation
+          panel.append(why)
         }
         const button = document.createElement('button')
         button.type = 'button'
         button.setAttribute('aria-expanded', String(state.open))
-        button.textContent = lang ? (state.open ? 'Hide updates' : 'Show updates') + ' · ' + normal.length :
-          (state.open ? '收起进度原文' : '查看进度原文') + ' · ' + normal.length + ' 条'
+        const caption = active
+          ? (lang ? ['Show details', 'Hide details'] : ['查看执行详情', '收起执行详情'])
+          : (lang ? ['Show updates', 'Hide updates'] : ['查看进度原文', '收起进度原文'])
+        button.textContent = caption[Number(state.open)] + ' · ' + detailCount + (lang ? '' : ' 条')
         button.onclick = () => {
           state.open = !state.open
           schedule(root, header.dataset.chatTurn)
         }
-        if (normal.length) panel.append(button)
-        if (draft) mark(state, draft, 'draft')
-        state.panel = panel
-        anchor.prepend(panel)
-        for (const {el, alert} of records) {
-          if (!alert) mark(state, el, state.open ? 'timeline' : el === anchor ? 'summary' : 'folded')
+        if (draft) {
+          // Keep React's row in place. Only mirror short, non-interactive text.
+          const preview = document.createElement('p')
+          preview.dataset.drPreview = ''
+          const refresh = () => {
+            const value = draft.querySelector('[data-streaming],div[data-text-interaction-source]')?.textContent || ''
+            if (!value.trim() || value.length > 320) schedule(root, header.dataset.chatTurn)
+            else if (preview.textContent !== value) preview.textContent = value
+          }
+          refresh()
+          panel.append(preview)
+          state.draftWatch = new MutationObserver(refresh)
+          state.draftWatch.observe(draft, { subtree:true, childList:true, characterData:true, attributes:true,
+            attributeFilter:['data-streaming','data-text-interaction-source'] })
+          mark(state, draft, 'draft')
         }
-        if (focused && normal.length) button.focus({ preventScroll: true })
+        if (detailCount) panel.append(button)
+        state.panel = panel
+        if (!active) anchor.prepend(panel)
+        else if (!reuse) header.after(panel)
+        for (const el of native) mark(state, el, state.open ? 'detail' : 'native')
+        for (const {el, alert} of records) {
+          if (!alert) mark(state, el, state.open ? 'timeline' : !active && el === anchor ? 'summary' : 'folded')
+        }
+        if (focused && detailCount) button.focus({ preventScroll: true })
       }
 
       function scan(only, root) {
@@ -291,9 +354,12 @@ window.__ModuleLoader__.load({
         if (root.isConnected) {
           const list = root.querySelector(':scope > [data-slot="conversation.chat.flow"]') || root
           const turns = new Map()
-          let current, running
+          let current, running, status
           for (const el of list.children) {
-            if (el.hasAttribute('data-chat-running') && !el.hasAttribute('data-holding')) running = current
+            if (el.hasAttribute('data-chat-running') && !el.hasAttribute('data-holding')) {
+              running = current
+              status = el
+            }
             const turn = el.dataset.chatTurn
             if (!turn || !el.matches(rows)) continue
             if (!turns.has(turn)) turns.set(turn, [])
@@ -303,7 +369,7 @@ window.__ModuleLoader__.load({
           for (const [turn, nodes] of turns) {
             if (only && !only.has(turn)) continue
             const header = nodes.find(n => n.dataset.chatFlowKind === 'turn-process')
-            if (header) render(root, header, nodes, nodes === running)
+            if (header) render(root, header, nodes, nodes === running ? status : null)
           }
         }
         for (const [key, state] of states) if (state.root === root && !state.seen) {
@@ -340,6 +406,8 @@ window.__ModuleLoader__.load({
             if (n.matches('[data-slot="conversation.chat.flow"]')) schedule(root)
             if (n.matches(flow)) schedule(n)
             n.querySelectorAll(flow).forEach(nested => schedule(nested))
+            if (root && m.target.closest('[data-step-process],[data-chat-flow-kind="tool-call"],[data-chat-running]') &&
+                (n.matches(protectedUI) || n.querySelector(protectedUI))) schedule(root, turn)
             if (n.matches(rows + ',[data-text-interaction-source],[data-turn-process],[data-process-activity]') ||
                 n.querySelector('[data-chat-flow-kind="tool-call"],[data-process-activity]') ||
                 m.target.closest('[data-chat-flow-kind="assistant-step"]')) schedule(root, turn || n.dataset.chatTurn)
@@ -348,14 +416,15 @@ window.__ModuleLoader__.load({
       })
       watch.observe(document.body, {subtree:true, childList:true, attributes:true,
         attributeFilter:['data-chat-empty','data-turn-process-hidden','data-text-interaction-source',
-          'data-process-activity','data-streaming','data-holding','aria-expanded']})
+          'data-process-activity','data-streaming','data-holding','aria-expanded','data-chat-group-part',
+          'data-approval-key','data-question-key','data-plan-review-key','data-tool','role','contenteditable']})
       const unsubscribe = locale?.subscribe?.(() => document.querySelectorAll(flow).forEach(root => schedule(root)))
       document.querySelectorAll(flow).forEach(root => scan(null, root))
       return () => {
         unsubscribe?.()
         watch.disconnect()
         pending.clear()
-        states.forEach(clear)
+        states.forEach(state => clear(state))
         states.clear()
       }
     }
@@ -488,7 +557,7 @@ window.__ModuleLoader__.load({
     }
 
     const READING_CSS = `
-[data-dr-stage="folded"], [data-dr-stage="summary"] > :not([data-dr-progress]) { display:none !important; }
+[data-dr-stage="native"], [data-dr-stage="draft"], [data-dr-stage="folded"], [data-dr-stage="summary"] > :not([data-dr-progress]) { display:none !important; }
 [data-dr-stage="timeline"] div[data-text-interaction-source] {
   border-inline-start: 2px solid color-mix(in srgb,currentColor 22%,transparent);
   padding-inline-start: 14px;
@@ -504,20 +573,20 @@ window.__ModuleLoader__.load({
   background:color-mix(in srgb,#dd9e36 8%,transparent);
   border-radius:0 8px 8px 0;
 }
-[data-dr-stage="draft"], [data-dr-progress] {
+[data-dr-progress] {
   --progress-accent:color-mix(in srgb,#009c86 50%,var(--dsw-alias-label-primary,currentColor));
   color:var(--dsw-alias-label-primary,inherit);
   box-sizing:border-box; max-width:48rem; font-size:14px;
 }
-[data-dr-stage="draft"], :not([data-dr-stage="draft"]) > [data-dr-progress="live"] {
+[data-dr-progress="waiting"], [data-dr-progress="live"] {
+  position:sticky; top:0; z-index:2; flex:none; width:100%; margin-block:10px;
   border:1px solid color-mix(in srgb,var(--progress-accent) 32%,transparent);
-  background:color-mix(in srgb,var(--progress-accent) 6%,transparent);
+  background:color-mix(in srgb,var(--progress-accent) 6%,var(--dsw-alias-bg-layer-1,#202124));
   padding:12px 16px; border-radius:14px;
 }
-
-[data-dr-stage="draft"] > [data-dr-progress] { margin-bottom:6px; }
-[data-dr-stage="draft"] p { font-size:14px !important; line-height:1.65 !important; overflow-wrap:anywhere; }
-[data-dr-stage="notice"] > [data-dr-progress] { margin-bottom:8px; }
+[data-dr-progress="live"] [data-dr-preview] {
+  max-height:min(10em,25vh); overflow:auto; white-space:pre-wrap;
+}
 .dr-progress-label { display:flex; gap:12px; align-items:center; font-size:16px; font-weight:650; line-height:1.55; }
 .dr-progress-label span { display:flex; gap:3px; align-items:center; height:22px; }
 .dr-progress-label i { width:3px; height:16px; background:var(--progress-accent); border-radius:4px; }
@@ -832,22 +901,44 @@ window.__ModuleLoader__.load({
 .dr-dock-btn:hover:not(:disabled) { color: var(--dr-text); background: var(--dr-surface-sub); }
 .dr-dock :disabled { cursor: default; opacity: .65; }
 .dr-dock .dr-active { font-weight: 700; }
-.dr-dock select { color: var(--dr-text); background: var(--dr-surface-sub); padding: 0 4px; border: 1px solid var(--dr-border); }
-.dr-dock option { background: var(--dr-surface); color: var(--dr-text); }
-.dr-level { display: none; flex: 1 1 0; }
-.dr-menu {
-  position:relative; display:grid; place-items:center; flex:none;
-  border-inline-start:1px solid var(--dr-border); padding-inline-start:2px;
-}
-.dr-menu svg { position:absolute; pointer-events:none; }
-.dr-menu:hover { color:var(--dr-text); }
+.dr-dock .dr-level { display:none; flex:1 1 0; color:var(--dr-text); background:var(--dr-surface-sub); padding:0 3px; border:1px solid var(--dr-border); }
+.dr-menu { display:flex; flex:none; border-inline-start:1px solid var(--dr-border); padding-inline-start:2px; }
 .dr-dock .dr-more {
-  appearance:none; width:29px; padding:0; border:none; color:transparent;
-  background:transparent; opacity:0; z-index:1;
+  display:grid; place-items:center; width:29px; padding:0; border:none; color:inherit; background:transparent;
 }
-.dr-menu:focus-within { outline:2px solid var(--dr-brand); outline-offset:-2px; border-radius:6px; }
-.dr-menu:hover { background:var(--dr-surface-sub); }
-.dr-dock optgroup { background:var(--dr-surface); color:var(--dr-muted); }
+.dr-dock .dr-more:is(:hover,[aria-expanded=true]) { background:var(--dr-surface-sub); color:var(--dr-text); }
+.dr-dock button:focus-visible { outline:2px solid var(--dr-brand); outline-offset:-2px; }
+.dr-pop {
+  position:fixed; inset:auto; margin:0; width:224px; max-width:calc(100vw - 16px);
+  overflow:auto; box-sizing:border-box; padding:6px; border:1px solid var(--dr-border); border-radius:15px;
+  background:var(--dr-surface); color:var(--dr-text); font:inherit; font-size:13px;
+  box-shadow:0 12px 36px #0003,0 2px 8px #0002;
+}
+.dr-pop[data-kind=level] { width:158px; }
+.dr-pop:popover-open { animation:dr-rise .14s ease-out; }
+@keyframes dr-rise { from { opacity:0; transform:translateY(3px); } }
+@media(prefers-reduced-motion:reduce) { .dr-pop:popover-open { animation:none; } }
+.dr-pop button {
+  display:flex; width:100%; align-items:center; gap:10px; height:37px; padding:0 10px;
+  border:1px solid transparent; border-radius:9px; color:inherit; background:none; text-align:start;
+}
+.dr-pop button:hover:not(:disabled) { background:var(--dr-surface-sub); }
+.dr-pop button svg { flex:none; color:var(--dr-muted); }
+.dr-pop button[aria-pressed=true] { background:color-mix(in srgb,var(--dr-brand) 13%,transparent); border-color:color-mix(in srgb,var(--dr-brand) 62%,transparent); }
+.dr-pop button[aria-pressed=true] svg { margin-inline-start:auto; color:var(--dr-brand); }
+.dr-looks { margin:4px 4px; padding:11px 0; border-block:1px solid var(--dr-border); }
+.dr-looks > span { display:block; margin:0 6px 8px; color:var(--dr-muted); font-size:12px; font-weight:500; }
+.dr-tiles { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:4px; }
+.dr-tiles button { flex-direction:column; justify-content:center; gap:5px; height:66px; padding:0; font-size:12px; }
+.dr-swatch {
+  display:block; width:42px; max-width:84%; height:29px; border-radius:5px; position:relative;
+  background:linear-gradient(110deg,#f7f5ee 49%,#202d40 50%); box-shadow:inset 0 0 0 1px #87939c55;
+}
+[data-action=paper] .dr-swatch { background:#fffdf5; }
+[data-action=ink] .dr-swatch { background:#192333; }
+.dr-swatch::before,.dr-swatch::after { content:''; position:absolute; inset:6px auto auto 6px; width:40%; height:3px; border-radius:2px; background:#168c83; }
+.dr-swatch::after { top:13px; width:68%; height:2px; background:#87939c; box-shadow:0 5px #87939c; }
+.dr-tiles button .dr-swatch svg { position:absolute; right:-4px; bottom:-3px; color:white; background:#087e77; border-radius:50%; padding:2px; box-sizing:content-box; }
 .dr-dock-note { font-size:11px; color:var(--dsw-alias-state-error-primary,currentColor); margin-top:2px; overflow-wrap:anywhere; }
 @container dr-dock (width < 230px) {
   .dr-dock:lang(en) .dr-dock-btn { display:none; }
@@ -855,14 +946,13 @@ window.__ModuleLoader__.load({
 }
 @container dr-dock (width < 154px) {
   .dr-dock-btn { display:none; }
-  .dr-level { display:block; }
+  .dr-dock .dr-level { display:block; }
 }
 @container dr-dock (width < 132px) {
   .dr-dock .dr-level { appearance:none; text-align:center; padding:0; }
 }
 @container dr-dock (width < 112px) {
   .dr-dock:lang(en) .dr-level { font-size:0; }
-  .dr-dock:lang(en) .dr-level option { font-size:12px; }
   .dr-dock:lang(en)::before {
     content:attr(data-short); position:absolute; inset-inline:3px 37px;
     text-align:center; pointer-events:none; color:var(--dr-text);
@@ -1508,6 +1598,79 @@ window.__ModuleLoader__.load({
     }
 
     function makeDensityDock(form, localeService) {
+      function icon(name) {
+        const size = name === 'check' ? 11 : 16
+        const d = {
+          check:'M5 12l4 4L19 6',
+          power:'M12 3v9 M6 6a9 9 0 1 0 12 0',
+          auto:'M10 3l2.4 6.6L19 12l-6.6 2.4L10 21l-2.4-6.6L1 12l6.6-2.4Z M20 2v5 M17.5 4.5h5',
+          balanced:'M3 7h5m4 0h9M3 17h10m4 0h4M8 7a2 2 0 1 0 4 0 2 2 0 1 0-4 0M13 17a2 2 0 1 0 4 0 2 2 0 1 0-4 0'
+        }[name]
+        return h('svg',{ width:size,height:size,viewBox:'0 0 24 24',fill:'none',stroke:'currentColor',
+          strokeWidth:size===11?3:1.8,strokeLinecap:'round',strokeLinejoin:'round','aria-hidden':true },h('path',{d}))
+      }
+
+      function DockPopup({ kind, label, title, disabled, content, children }) {
+        const trigger = useRef(null)
+        const pop = useRef(null)
+        const [open, setOpen] = useState(false)
+        const close = (focus = false) => {
+          setOpen(false)
+          if (focus) trigger.current?.focus({ preventScroll:true })
+        }
+        React.useLayoutEffect(() => {
+          if (!open) return
+          const box = pop.current, btn = trigger.current
+          box.popover = 'manual'
+          box.showPopover()
+          const place = () => {
+            const r = btn.getBoundingClientRect()
+            if (!r.width || r.bottom < 0 || r.top > innerHeight) return close()
+            const scale = box.getBoundingClientRect().width / box.offsetWidth || 1
+            const above = r.top - 16, below = innerHeight - r.bottom - 16
+            const up = above >= box.scrollHeight * scale || above >= below
+            box.style.maxHeight = Math.max(0, up ? above : below) / scale + 'px'
+            const { width, height } = box.getBoundingClientRect()
+            box.style.left = Math.max(8,Math.min(r.right-width,innerWidth-width-8)) / scale + 'px'
+            box.style.top = (up ? r.top-height-8 : r.bottom+8) / scale + 'px'
+          }
+          const outside = e => {
+            if (!box.contains(e.target) && !btn.contains(e.target)) close()
+          }
+          place()
+          box.querySelector('button:not(:disabled)')?.focus({ preventScroll:true })
+          const observer = new ResizeObserver(place)
+          observer.observe(btn)
+          window.addEventListener('resize',place)
+          document.addEventListener('scroll',place,true)
+          document.addEventListener('pointerdown',outside,true)
+          document.addEventListener('focusin',outside,true)
+          return () => {
+            observer.disconnect()
+            window.removeEventListener('resize',place)
+            document.removeEventListener('scroll',place,true)
+            document.removeEventListener('pointerdown',outside,true)
+            document.removeEventListener('focusin',outside,true)
+            if (box.matches(':popover-open')) box.hidePopover()
+          }
+        }, [open])
+        return h(React.Fragment, null,
+          h('button', { ref:trigger, className:'dr-' + kind, type:'button', disabled, title,
+            'aria-label':label, 'aria-expanded':open, 'aria-haspopup':'dialog',
+            onClick:()=>setOpen(!open), onKeyDown:e=>{
+              if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); setOpen(true) }
+            } }, content),
+          open && h('div', { ref:pop, className:'dr-pop', 'data-kind':kind, role:'dialog', 'aria-label':label,
+            onClick:e=>{ if (e.target.closest('button')) close(true) },
+            onKeyDown:e=>{
+              if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(true); return }
+              const items = [...pop.current.querySelectorAll('button:not(:disabled)')]
+              const i = items.indexOf(document.activeElement), n = items.length
+              const next = { ArrowDown:i+1, ArrowRight:i+1, ArrowUp:i-1, ArrowLeft:i-1, Home:0, End:n-1 }[e.key]
+              if (next != null && n) { e.preventDefault(); e.stopPropagation(); items[(next+n)%n].focus() }
+            } }, children))
+      }
+
       function DensityDock() {
         const subscribe = useMemo(() => (fn) => form.subscribe(fn), [])
         const getSnapshot = useMemo(() => () => form.getSnapshot(), [])
@@ -1572,11 +1735,10 @@ window.__ModuleLoader__.load({
             className: 'dr-dock', 'data-dr-theme': theme, lang, 'data-short': short[effective],
             role: 'group', 'aria-label': t('dock.title'), 'aria-busy': !!pendingLevel,
           },
-          h('select', {
-            className: 'dr-level', value: effective, title: hint('density'),
-            'aria-label': t('dock.title'), disabled: !writable, onChange: ev => choose(ev.target.value),
-          }, off ? h('option', { value: 'off', disabled: true, hidden: true }, t('disabled')) : null,
-          options.map(([key, label]) => h('option', { key, value: key, title: hint(key) }, label))),
+          h(DockPopup, { kind:'level', title:hint('density'), label:t('dock.title'), disabled:!writable,
+            content:off ? t('disabled') : t('level.' + effective) },
+            options.map(([key,label])=>h('button',{ key, type:'button', title:hint(key), 'data-action':key,
+              'aria-pressed':effective === key, onClick:()=>choose(key) },label,effective === key && icon('check')))),
           options.map(([key, label]) => h('button', {
             key, type: 'button', title: hint(key),
             className: `dr-dock-btn${effective === key && !loading ? ' dr-active' : ''}`,
@@ -1594,22 +1756,19 @@ window.__ModuleLoader__.load({
             },
           }, label)),
           h('div', { className: 'dr-menu' },
-            h('select', {
-              className: 'dr-more', value: '', title: t('more'), 'aria-label': t('more'),
-              onChange: ev => {
-                const action = ev.target.value
-                if (themes.includes(action)) chooseTheme(action)
-                else if (action === 'resume') choose(val.level || 'balanced')
-                else if (action === alternate || action === 'off') choose(action)
-              },
-            },
-            h('option', { value: '', disabled: true, hidden: true }, t('more')),
-            h('option', { value: alternate, disabled: !writable, title: hint(alternate) }, t('use.' + alternate)),
-            h('optgroup', { label: t('theme') }, themes.map(key =>
-              h('option', { key, value: key, title: t('tip.' + key) }, (theme === key ? '✓ ' : '') + t(key)))),
-            h('option', { value: off ? 'resume' : 'off', disabled: !writable }, t(off ? 'resume' : 'tip.off'))),
-            h('svg', { width: 18, height: 16, viewBox: '0 0 18 16', fill: 'currentColor', 'aria-hidden': true },
-              [3, 9, 15].map(cx => h('circle', { key: cx, cx, cy: 8, r: 1.5 }))))),
+            h(DockPopup, { kind:'more', label:t('more'), title:t('more'),
+              content:h('svg', { width:18, height:16, viewBox:'0 0 18 16', fill:'currentColor', 'aria-hidden':true },
+                [3,9,15].map(cx=>h('circle',{ key:cx,cx,cy:8,r:1.5 }))) },
+              h('button', { type:'button', 'data-action':alternate, disabled:!writable, title:hint(alternate),
+                onClick:()=>choose(alternate) }, icon(alternate), t('use.' + alternate)),
+              h('div',{ className:'dr-looks', role:'group', 'aria-label':t('theme') },
+                h('span',null,t('theme')),
+                h('div',{ className:'dr-tiles' },themes.map(key=>h('button',{
+                  type:'button', key, title:t('tip.'+key), 'data-action':key, 'aria-pressed':theme===key,
+                  onClick:()=>chooseTheme(key) },
+                  h('span',{ className:'dr-swatch','aria-hidden':true }, theme===key && icon('check')), t(key))))),
+              h('button',{ type:'button', 'data-action':off?'resume':'off', disabled:!writable,
+                onClick:()=>choose(off ? val.level || 'balanced' : 'off') }, icon('power'), t(off?'resume':'tip.off'))))),
           note ? h('div', { className: 'dr-dock-note', role: 'alert' }, note) : null)
       }
       return DensityDock
