@@ -1,7 +1,7 @@
 ![高密度回复 · Dense Reply — 结论先读，细节按需展开](docs/cover.svg)
 
 <p align="center">
-  <strong>DeepSeek Harness 插件</strong> · <a href="https://github.com/XYQuanly/dsh-dense-reply/tree/v1.0.1">v1.0.1</a> · <a href="LICENSE">MIT</a>
+  <strong>DeepSeek Harness 插件</strong> · <a href="https://github.com/XYQuanly/dsh-dense-reply/tree/v1.0.2">v1.0.2</a> · <a href="LICENSE">MIT</a>
 </p>
 <p align="center">
   <a href="#快速安装">快速安装</a>　<a href="#选择回复密度">密度档位</a>　<a href="#阅读示例">阅读示例</a>　<a href="#常见问题">常见问题</a>
@@ -11,12 +11,13 @@
 
 ## 快速安装
 
-需要 **DSH 0.4.0-rc.1 或兼容版本**。运行时无需额外安装 npm 依赖。
+需要 **DSH 0.4.0-rc.1 或兼容版本**。运行时无需额外安装 npm 依赖。首次使用请先启动一次 DSH 桌面端，完全退出后再在终端执行安装命令。
 
 ```bash
-git clone https://github.com/XYQuanly/dsh-dense-reply.git
-dsh plugin --profile desktop add ./dsh-dense-reply
+dsh plugin --profile desktop add https://github.com/XYQuanly/dsh-dense-reply/releases/download/v1.0.2/dsh-dense-reply-1.0.2.tgz
 ```
+
+也可以从 [GitHub Release](https://github.com/XYQuanly/dsh-dense-reply/releases/tag/v1.0.2) 下载压缩包和 SHA256SUMS，在下载目录执行 `dsh plugin --profile desktop add ./dsh-dense-reply-1.0.2.tgz`。
 
 安装后，在 DSH 输入框下方选择 **均衡**。新开一个对话，试着问「比较本地缓存和共享缓存，给出推荐方案、代价和切换条件」。
 
@@ -25,7 +26,7 @@ dsh plugin --profile desktop add ./dsh-dense-reply
 
 已下载源码时，在 **插件 → 添加插件** 中选择包含 `package.json` 的项目目录。保留该目录，供本地链接使用。
 
-也可以把下面这句话发给有仓库访问权限的 DSH Agent。
+也可以把下面这句话发给 DSH Agent。
 
 > 请将 https://github.com/XYQuanly/dsh-dense-reply.git 克隆到本地，然后调用 plugin_manager 的 install_bundle，用本地项目目录的绝对路径作为 target 安装插件。
 
@@ -96,7 +97,7 @@ DSH 输入区负责提问、审批和计划确认。带有链接、输入框或�
 
 插件向 DSH 正常发送的模型请求加入排版指令，会占用输入 Token。客户端不另发模型请求，不收集遥测数据，也不读取会话文件。排版通过已渲染的聊天内容完成。
 
-主题保存在当前客户端的 `localStorage`。密度、开关和自定义指令保存在 DSH 插件配置中。自定义指令会作为系统提示的一部分发送给当前模型服务，请勿填写密钥或隐私信息。点击复制会写入系统剪贴板。点击追问时，若无法安全写入草稿，插件会尝试把追问复制到剪贴板。
+插件在本地处理对话排版，不额外请求模型服务。主题保存在当前客户端的 `localStorage`。密度、开关和自定义指令保存在 DSH 插件配置中。自定义指令会作为系统提示的一部分发送给当前模型服务，请勿填写密钥或隐私信息。点击复制会写入系统剪贴板。点击追问时，若无法安全写入草稿，插件会尝试把追问复制到剪贴板。
 
 </details>
 
