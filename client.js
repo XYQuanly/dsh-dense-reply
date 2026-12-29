@@ -143,7 +143,7 @@ window.__ModuleLoader__.load({
       thinking: ['正在整理思路', 'Considering the next step'],
       tools: ['正在处理', 'Working on your request'],
     }
-    const attention = /[?？⚠]|失败|异常|风险|出错|错误|无法|不能|不可用|不成功|未成功|未通过|未完成|未验证|未确认|不支持|中断|停止|中止|阻塞|超时|拒绝|权限|请你|请确认|需要你|等待|是否继续|需授权|需确认|缺少|缺失|未找到|没有找到|警告|删除|覆盖|不可逆|\b(?:fail\w*|error|cannot|unable|blocked|warning|risk|permission|denied|confirm|approval|waiting|interrupted|timeout|unverified|missing|unsupported|delete|overwrite)\b/i
+    const attention = /[?？⚠]|失败|异常|风险|出错|错误|无法|不能|不可用|不成功|未成功|未通过|未完成|未验证|未确认|不支持|中断|停止|中止|阻塞|超时|拒绝|权限|请你|请确认|需要你|等待|是否继续|需授权|需确认|缺少|缺失|未找到|没有找到|警告|删除|覆盖(?!率|范围|统计|情况)|不可逆|\b(?:fail\w*|error|cannot|unable|blocked|warning|risk|permission|denied|confirm|approval|waiting|interrupted|timeout|unverified|missing|unsupported|delete|overwrite)\b/i
     function progressLabel(text, action, lang) {
       // Use the latest intent, not a file path or a quotation of past success.
       const intent = text.split(/[。；！\n]|[.!;] /).filter(Boolean).at(-1) || ''
@@ -161,7 +161,7 @@ window.__ModuleLoader__.load({
       const own = '[data-dr-progress]'
       const pending = new Map()
       const states = new Map()
-      let frame = 0
+      let queued = false
       const clear = state => {
         state.panel?.remove()
         for (const el of state.marked) el.removeAttribute('data-dr-stage')
@@ -179,12 +179,14 @@ window.__ModuleLoader__.load({
         const closed = !!toggle && !header.hasAttribute('data-chat-empty')
         if (!closed && !active) return
         const records = []
-        let tool = null, laterReply = false, lastActivity = '', lastText = ''
+        let draft = null, tool = null, laterReply = false, lastActivity = '', lastText = ''
         for (let i = nodes.length - 1; i >= 0; i--) {
           const el = nodes[i], kind = el.dataset.chatFlowKind
           if (el.hasAttribute('data-step-process') || kind === 'tool-call') {
+            const activity = el.querySelector('[data-process-activity]')?.dataset.processActivity
+            if (!lastActivity && !laterReply && activity) lastActivity = activity
             if (kind === 'tool-call' || el.querySelector('[data-chat-flow-kind="tool-call"]')) {
-              tool = el.querySelector('[data-process-activity]')?.dataset.processActivity || 'tools'
+              tool = activity || 'tools'
               if (!lastActivity && !laterReply) lastActivity = tool
             }
             continue
@@ -197,6 +199,16 @@ window.__ModuleLoader__.load({
           const sources = el.querySelectorAll('div[data-text-interaction-source]:not([data-markdown-variant])')
           const source = sources[0]
           const text = source?.textContent.trim()
+          // DSH only adds the interaction marker after streaming. Until a tool
+          // confirms narration, keep the native paragraph visible inside the panel.
+          const streaming = el.querySelector('[data-streaming]')
+          if (active && !laterReply && lastActivity !== 'questions' && (!tool || streaming) && !el.hidden && !el.hasAttribute('data-turn-process-hidden') &&
+              !el.querySelector('button:not([data-dr-progress] button),video,audio,[role="alert"],.dr-card,[data-markdown-variant]') &&
+              (streaming || (sources.length === 1 && text && text.length <= 320))) {
+            const body = streaming || source
+            if (body.querySelectorAll('p').length === 1 &&
+                !body.querySelector('h1,h2,h3,h4,h5,h6,ul,ol,blockquote,pre,table,img,textarea,hr')) draft = el
+          }
           const simple = sources.length === 1 && source.childElementCount === 1 &&
             !el.querySelector('button:not([data-dr-progress] button),video,audio,[role="alert"]') &&
             source.firstElementChild.matches('p') && !source.querySelector('img,button,table,pre,textarea,.dr-card') &&
@@ -207,19 +219,13 @@ window.__ModuleLoader__.load({
             records.unshift({ el, text, alert })
             if (!laterReply) lastText = text
           }
-          if (text || el.querySelector('.dr-card')) laterReply = true
+          if ((active && streaming) || text || el.querySelector('.dr-card')) laterReply = true
           tool = null
         }
         const normal = records.filter(r => !r.alert)
-        if (!normal.length) {
-          if (!records.length) return
-          if (state) clear(state)
-          state = { root, header, seen:true, marked:new Set() }
-          states.set(header, state)
-          for (const record of records) mark(state, record.el, 'notice')
-          return
-        }
-        const anchor = active ? normal.at(-1).el : normal[0].el
+        if (!records.length && !draft) return
+        const live = active && lastActivity !== 'questions'
+        const anchor = draft || (active ? normal.at(-1) : normal[0])?.el || records.at(-1)?.el
         const nativeOpen = toggle?.getAttribute('aria-expanded') === 'true'
         if (!state) {
           state = { marked: new Set(), header, root }
@@ -229,16 +235,18 @@ window.__ModuleLoader__.load({
         if (state.nativeOpen !== nativeOpen || state.active !== active) state.open = nativeOpen
         state.nativeOpen = nativeOpen
         state.active = active
-        const live = active && lastActivity && lastText && !records.at(-1).alert
+        if (draft || records.at(-1)?.alert) lastText = ''
         const title = live ? progressLabel(lastText, lastActivity, lang) : ''
-        const explanation = live && lastText.length <= 68 && !/[a-zA-Z_\\/`{}<>]|接口|进程|端口|目录|依赖|配置项|参数|脚本|令牌|凭证|协议|编译|网关|服务端|客户端|终端|缓存/.test(lastText) ? lastText : ''
-        const signature = [title, explanation, normal.length, state.open, lang].join('|')
+        const explanation = live && lastText && lastText.length <= 68 && !/[a-zA-Z_\\/`{}<>]|接口|进程|端口|目录|依赖|配置项|参数|脚本|令牌|凭证|协议|编译|网关|服务端|客户端|终端|缓存/.test(lastText) ? lastText : ''
+        const signature = [title, explanation, !!draft, normal.length, state.open, lang].join('|')
         if (state.signature === signature && state.panel?.parentElement === anchor &&
-            state.marked.size === records.length && records.every(r =>
+            state.marked.size === records.length + Number(!!draft) && records.every(r =>
               state.marked.has(r.el) && r.alert === (r.el.dataset.drStage === 'notice'))) return
         const focused = state.panel?.contains(document.activeElement)
         clear(state)
         state.signature = signature
+        for (const record of records) if (record.alert) mark(state, record.el, 'notice')
+        if (!live && !normal.length) return
         const panel = document.createElement('div')
         panel.dataset.drProgress = title ? 'live' : 'history'
         if (title) {
@@ -265,13 +273,14 @@ window.__ModuleLoader__.load({
           state.open = !state.open
           schedule(root, header.dataset.chatTurn)
         }
-        panel.append(button)
+        if (normal.length) panel.append(button)
+        if (draft) mark(state, draft, 'draft')
         state.panel = panel
         anchor.prepend(panel)
         for (const {el, alert} of records) {
-          mark(state, el, alert ? 'notice' : state.open ? 'timeline' : el === anchor ? 'summary' : 'folded')
+          if (!alert) mark(state, el, state.open ? 'timeline' : el === anchor ? 'summary' : 'folded')
         }
-        if (focused) button.focus({ preventScroll: true })
+        if (focused && normal.length) button.focus({ preventScroll: true })
       }
 
       function scan(only, root) {
@@ -309,8 +318,10 @@ window.__ModuleLoader__.load({
           if (!pending.has(root)) pending.set(root, new Set())
           pending.get(root)?.add(turn)
         }
-        if (!frame) frame = requestAnimationFrame(() => {
-          frame = 0
+        if (queued) return
+        queued = true
+        queueMicrotask(() => {
+          queued = false
           pending.forEach(scan)
           pending.clear()
         })
@@ -329,7 +340,8 @@ window.__ModuleLoader__.load({
             if (n.matches('[data-slot="conversation.chat.flow"]')) schedule(root)
             if (n.matches(flow)) schedule(n)
             n.querySelectorAll(flow).forEach(nested => schedule(nested))
-            if (n.matches(rows + ',[data-text-interaction-source],[data-turn-process]') ||
+            if (n.matches(rows + ',[data-text-interaction-source],[data-turn-process],[data-process-activity]') ||
+                n.querySelector('[data-chat-flow-kind="tool-call"],[data-process-activity]') ||
                 m.target.closest('[data-chat-flow-kind="assistant-step"]')) schedule(root, turn || n.dataset.chatTurn)
           }
         }
@@ -342,7 +354,7 @@ window.__ModuleLoader__.load({
       return () => {
         unsubscribe?.()
         watch.disconnect()
-        if (frame) cancelAnimationFrame(frame)
+        pending.clear()
         states.forEach(clear)
         states.clear()
       }
@@ -492,17 +504,20 @@ window.__ModuleLoader__.load({
   background:color-mix(in srgb,#dd9e36 8%,transparent);
   border-radius:0 8px 8px 0;
 }
-[data-dr-progress] {
+[data-dr-stage="draft"], [data-dr-progress] {
   --progress-accent:color-mix(in srgb,#009c86 50%,var(--dsw-alias-label-primary,currentColor));
   color:var(--dsw-alias-label-primary,inherit);
   box-sizing:border-box; max-width:48rem; font-size:14px;
 }
-[data-dr-progress]:not([data-dr-progress="history"]) {
+[data-dr-stage="draft"], :not([data-dr-stage="draft"]) > [data-dr-progress="live"] {
   border:1px solid color-mix(in srgb,var(--progress-accent) 32%,transparent);
   background:color-mix(in srgb,var(--progress-accent) 6%,transparent);
   padding:12px 16px; border-radius:14px;
 }
 
+[data-dr-stage="draft"] > [data-dr-progress] { margin-bottom:6px; }
+[data-dr-stage="draft"] p { font-size:14px !important; line-height:1.65 !important; overflow-wrap:anywhere; }
+[data-dr-stage="notice"] > [data-dr-progress] { margin-bottom:8px; }
 .dr-progress-label { display:flex; gap:12px; align-items:center; font-size:16px; font-weight:650; line-height:1.55; }
 .dr-progress-label span { display:flex; gap:3px; align-items:center; height:22px; }
 .dr-progress-label i { width:3px; height:16px; background:var(--progress-accent); border-radius:4px; }
