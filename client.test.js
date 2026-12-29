@@ -194,3 +194,19 @@ test('article keeps section hierarchy, evidence and risk copy boundaries', async
   data.items[0].points = 'malformed'
   assert.ok(render(data).text.includes('malformed'))
 })
+
+test('invalid article structure keeps the original source available', () => {
+  for (const row of [{heading:'A',points:[]}, {heading:'A',points:['x'],more:'lost'}, {points:['x']}]) {
+    const raw = JSON.stringify({kind:'article',title:'Title',items:[row]})
+    assert.ok(render(raw).text.includes(raw))
+  }
+})
+test('article preserves timestamps and all section evidence in full copy', async () => {
+  const card = render({kind:'article',title:'Title',lead:'Intro',items:[
+    {heading:'Reason',time:'01:00',points:['A'],more:['B','C']},
+    {heading:'Effect',time:'02:00',points:['D'],more:['E']},
+  ]})
+  assert.equal(card.nodes.filter(n => n.type === 'details').length, 2)
+  await card.nodes.find(n => n.props?.['data-copy'] === 'full').props.onClick()
+  assert.match(card.copied, /Intro[\s\S]*01:00[\s\S]*B[\s\S]*C[\s\S]*02:00[\s\S]*E/)
+})

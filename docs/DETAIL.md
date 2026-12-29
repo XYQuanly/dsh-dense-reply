@@ -1,4 +1,6 @@
-## Dense Reply 0.3.1
+## Dense Reply 0.4.0
+
+Read long answers with larger headings, chapter summaries and collapsible lists.
 
 Task cards highlight reported risks above independently expandable evidence.
 

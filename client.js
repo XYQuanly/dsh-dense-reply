@@ -7,7 +7,7 @@ window.__ModuleLoader__.load({
 
     const DICTS = {
       zh: {
-        'tag.article': '长文解读', 'tag.result': '工作成果', 'tag.diagnosis': '故障诊断', 'tag.decision': '方案决策', 'risks': '风险与限制', 'brief': '复制摘要', 'full': '复制全文',
+        'toggle': '展开或收起', 'expandAll': '展开全部', 'collapseAll': '收起全部', 'tag.article': '长文解读', 'tag.result': '工作成果', 'tag.diagnosis': '故障诊断', 'tag.decision': '方案决策', 'risks': '风险与限制', 'brief': '复制摘要', 'full': '复制全文',
         'tag.chart': '数据对比', 'level.auto': '自动', 'theme': '卡片主题', 'system': '跟随', 'paper': '纸白', 'ink': '墨夜',
         'tag.summary': '要点速览', 'tag.kv': '要点', 'tag.compare': '方案对比', 'tag.metrics': '核心指标',
         'tag.steps': '执行步骤', 'tag.flow': '流程', 'tag.proscons': '利弊分析',
@@ -20,7 +20,7 @@ window.__ModuleLoader__.load({
         'followup.label': '追问：', 'draftFilled': '已填入输入框', 'draftFilledHint': '填入输入框，确认后发送',
       },
       en: {
-        'tag.article': 'Analysis', 'tag.result': 'Result', 'tag.diagnosis': 'Diagnosis', 'tag.decision': 'Decision', 'risks': 'Risks & limits', 'brief': 'Copy summary', 'full': 'Copy all',
+        'toggle': 'Toggle', 'expandAll': 'Expand all', 'collapseAll': 'Collapse all', 'tag.article': 'Analysis', 'tag.result': 'Result', 'tag.diagnosis': 'Diagnosis', 'tag.decision': 'Decision', 'risks': 'Risks & limits', 'brief': 'Copy summary', 'full': 'Copy all',
         'tag.chart': 'Bar chart', 'level.auto': 'Auto', 'theme': 'Card theme', 'system': 'System', 'paper': 'Paper', 'ink': 'Ink',
         'tag.summary': 'Key takeaways', 'tag.kv': 'Key points', 'tag.compare': 'Comparison', 'tag.metrics': 'Metrics',
         'tag.steps': 'Steps', 'tag.flow': 'Flow', 'tag.proscons': 'Pros & cons',
@@ -69,8 +69,116 @@ window.__ModuleLoader__.load({
     }
     const useTheme = () => useSyncExternalStore(subscribeTheme, () => theme)
 
+    // Top-level Chinese enumerations only. Preserve punctuation, parenthetical
+    // semicolons, and every source character when inserting visual line breaks.
+    function splitEnumeration(text) {
+      if (text.length < 120 || text.includes('\n') || !text.includes('；')) return text
+      const parts = []
+      let depth = 0, start = 0
+      for (let i = 0; i < text.length; i++) {
+        if ('（(「“【'.includes(text[i])) depth++
+        if ('）)」”】'.includes(text[i])) depth--
+        if (depth < 0) return text
+        if (depth === 0 && text[i] === '；') {
+          parts.push(text.slice(start, i + 1))
+          start = i + 1
+        }
+      }
+      parts.push(text.slice(start))
+      if (depth || parts.length < 3 || parts.some(v => v.trim().length < 5)) return text
+      return parts.join('\n')
+    }
+
     // The native path keeps DSH in charge of selection, Markdown, files, and copy.
     // Only completed assistant body blocks carry this source marker in 0.4.0-rc.1.
+    // Preserve the original nodes and Markdown. Only add a disclosure to a
+    // standalone heading immediately followed by a list in a settled reply.
+    function mountReading(form, style, locale) {
+      const source = '[data-chat-flow-kind="assistant-step"]:not([data-chat-group-part="reasoning"]) div[data-text-interaction-source]:not([data-markdown-variant])'
+      const buttons = new Set()
+      const formatted = new Map()
+      function restore(node, previous) {
+        if (node.data === previous.display) node.data = previous.raw
+        node.parentElement?.removeAttribute('data-dr-lines')
+        formatted.delete(node)
+      }
+      const inspect = root => {
+        if (root.querySelector('[data-markdown-variant="compact"]')) return
+        for (const li of root.querySelectorAll(':scope > :is(ul,ol) > li')) {
+          if (li.querySelector(':not(strong)')) continue
+          const node = li.lastChild
+          if (node?.nodeType !== 3 || formatted.has(node)) continue
+          const raw = node.data
+          const display = splitEnumeration(raw)
+          if (display === raw) continue
+          formatted.set(node, { raw, display })
+          li.setAttribute('data-dr-lines', '')
+          node.data = display
+        }
+        for (const heading of root.querySelectorAll(':scope > :is(h2,h3,h4,p)')) {
+          const list = heading.nextElementSibling
+          if (!list?.matches('ul,ol') || heading.querySelector('button,a,input,code')) continue
+          const label = heading.textContent.trim()
+          if (!label || label.length > 80 || list.textContent.length < 90) continue
+          if (heading.tagName === 'P' && !(heading.children.length === 1 &&
+              heading.firstElementChild.matches('strong') && heading.firstElementChild.textContent.trim() === label)) continue
+          const button = document.createElement('button')
+          button.type = 'button'
+          button.className = 'dr-native-toggle'
+          button.setAttribute('aria-expanded', 'true')
+          const t = makeT(locale?.getSnapshot?.()?.active || 'zh-CN')
+          button.setAttribute('aria-label', t('toggle') + ' ' + label)
+          button.onclick = () => button.setAttribute('aria-expanded', String(button.getAttribute('aria-expanded') !== 'true'))
+          heading.append(button)
+          buttons.add(button)
+        }
+      }
+      const observer = new MutationObserver(records => {
+        const changed = new Set()
+        for (const record of records) {
+          if (record.type === 'attributes' && record.target.matches(source)) changed.add(record.target)
+          if (record.type === 'childList' && record.target.nodeType === 1 && record.target.matches(source)) changed.add(record.target)
+          for (const el of record.addedNodes) {
+            if (el.nodeType !== 1 || el.classList.contains('dr-native-toggle')) continue
+            if (el.matches(source)) changed.add(el)
+            el.querySelectorAll('[data-text-interaction-source]').forEach(n => {
+              if (n.matches(source)) changed.add(n)
+            })
+          }
+        }
+        for (const button of buttons) {
+          if (!button.isConnected || !button.closest(source)) {
+            button.remove()
+            buttons.delete(button)
+          }
+        }
+        for (const [node, previous] of formatted) {
+          if (!node.isConnected || !node.parentElement?.closest(source)) restore(node, previous)
+        }
+        changed.forEach(inspect)
+      })
+      let enabled
+      const refresh = () => {
+        const value = form?.getSnapshot?.()?.value?.enabled !== false
+        if (value === enabled) return
+        enabled = value
+        style.textContent = CSS_TEXT + (enabled ? READING_CSS : '')
+        if (enabled) {
+          document.querySelectorAll(source).forEach(inspect)
+          observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-text-interaction-source'] })
+        } else clear()
+      }
+      function clear() {
+        observer.disconnect()
+        buttons.forEach(button => button.remove())
+        buttons.clear()
+        formatted.forEach((previous, node) => restore(node, previous))
+      }
+      refresh()
+      const unsubscribe = form?.subscribe?.(refresh)
+      return () => { unsubscribe?.(); clear() }
+    }
+
     const READING_CSS = `
 [data-chat-flow-kind="assistant-step"]:not([data-chat-group-part="reasoning"])
   div[data-text-interaction-source]:not([data-markdown-variant]):not(:has([data-markdown-variant="compact"])) {
@@ -108,8 +216,24 @@ window.__ModuleLoader__.load({
     border-inline-start: 4px solid var(--dr-em);
     border-radius: 0 8px 8px 0; padding: .7em 1em; font-size: max(1.07rem,17px);
   }
+  & li[data-dr-lines] { white-space: pre-line; }
+  & li[data-dr-lines] > strong:first-child { font-size:1.06em; }
+  & > p:first-child:has(> strong:first-child):has(+ p > strong:first-child) {
+    border-inline-start:4px solid var(--dr-em); background:color-mix(in srgb,var(--dr-em) 9%,transparent);
+    padding:12px 16px; border-radius:0 9px 9px 0; font-size:17px;
+  }
+  & > :is(h2,h3,h4,p):has(> .dr-native-toggle[aria-expanded="false"]) + :is(ul,ol) { display:none; }
+  & .dr-native-toggle {
+    background:none; border:1px solid color-mix(in srgb,var(--dr-em) 35%,transparent); border-radius:8px;
+    margin-inline-start:10px; cursor:pointer; color:var(--dr-em); font:600 16px/1 system-ui;
+    padding:4px 9px; vertical-align:2px;
+  }
+  & .dr-native-toggle::before { content:'−'; }
+  & .dr-native-toggle[aria-expanded="false"]::before { content:'+'; }
+  & > p:has(> .dr-native-toggle) { margin: 24px 0 10px; line-height:1.45; }
+  & > p:has(> .dr-native-toggle) > strong,
   & > p:has(> strong:only-child):has(+ :is(ul,ol)) > strong:only-child {
-    color: var(--dr-ink); font-size: 1.2em;
+    color: var(--dr-ink); font-size: 1.32em; border-inline-start:4px solid var(--dr-em); padding-inline-start:10px;
   }
 }
 `
@@ -350,7 +474,15 @@ window.__ModuleLoader__.load({
   border-inline-start: 4px solid var(--focus); border-radius: 0 8px 8px 0;
 }
 [data-dense-kind="article"] .dr-strong { color: var(--focus); font-weight: 700; }
-.dr-chapter { padding: 20px 0; }
+.dr-card[data-dense-kind="article"] .dr-chapter { padding: 15px 0; }
+.dr-card[data-dense-kind="article"] .dr-chapter h3 { margin:0 0 8px; font-size:clamp(19px,3cqi,22px); line-height:1.45; font-weight:700; }
+.dr-card[data-dense-kind="article"] .dr-chapter ul { margin:0; }
+.dr-card[data-dense-kind="article"] .dr-chapter li { line-height:1.7; margin:4px 0; }
+.dr-card[data-dense-kind="article"] .dr-title { font-size:clamp(23px,4cqi,30px); margin:4px 0; }
+.dr-card[data-dense-kind="article"] .dr-risks { font-size:14px; line-height:1.6; }
+.dr-card[data-dense-kind="article"] .dr-chapter summary { color:var(--focus); font-weight:600; }
+.dr-card[data-dense-kind="article"] .dr-chapter details[open] ul { margin-top:8px; }
+.dr-card[data-dense-kind="article"] { --focus:color-mix(in srgb,var(--dr-text) 48%,#009e95); }
 .dr-chapter:last-child { padding-bottom: 0; }
 .dr-chapter + .dr-chapter { border-top: 1px solid var(--dr-border); }
 .dr-chapter h3 { display:flex; gap:12px; flex-wrap:wrap; align-items:baseline; line-height:1.45; font-size:21px; font-weight:700; margin:0 0 9px; }
@@ -497,14 +629,14 @@ window.__ModuleLoader__.load({
       }
     }
 
-    function Article({ items, t }) {
+    function Article({ items, t, onToggle }) {
       const list = lines => h('ul', null, lines.map((line, i) => h('li', { key: i }, rich(line, 'p' + i))))
       return items.map((row, i) => h('section', { key: i, className: 'dr-chapter' },
         h('h3', null, h('span', null, String(i + 1).padStart(2, '0')), row.heading,
           row.time ? h('small', null, row.time) : null),
         list(row.points),
-        row.more?.length ? h('details', null,
-          h('summary', null, row.caption || t('details'), ' · ', row.more.length),
+        row.more?.length ? h('details', { onToggle },
+          h('summary', null, (row.caption || t('details')).replace(/^展开[：:]\s*/, ''), ' · ', row.more.length),
           list(row.more)) : null))
     }
 
@@ -714,6 +846,9 @@ window.__ModuleLoader__.load({
     function DenseCard(props) {
       const theme = useTheme()
       const t = makeT(props.localeId)
+      const articleRef = useRef(null)
+      const [expanded, setExpanded] = useState(false)
+      const updateExpanded = () => setExpanded(!articleRef.current?.querySelector('.dr-chapter details:not([open])'))
       const [copyState, setCopyState] = useState('idle')
       const [followup, setFollowup] = useState(null)
       const copyTimer = useRef(null)
@@ -741,7 +876,7 @@ window.__ModuleLoader__.load({
       const renderKind = card.kind
       let body = null
       switch (renderKind) {
-        case 'article': body = h(Article, { items: card.items, t }); break
+        case 'article': body = h(Article, { items: card.items, t, onToggle: updateExpanded }); break
         case 'compare': body = h(CompareTable, { card, t }); break
         case 'result':
         case 'diagnosis':
@@ -780,11 +915,18 @@ window.__ModuleLoader__.load({
         followTimer.current = setTimeout(() => setFollowup(null), 1500)
       }
 
-      return h('section', { className: 'dr-card', 'data-dr-theme': theme, 'data-dense-kind': card.kind },
+      return h('section', { ref: articleRef, className: 'dr-card', 'data-dr-theme': theme, 'data-dense-kind': card.kind },
         (card.title || card.kind) ? h('div', { className: 'dr-head' },
           h('span', { className: 'dr-tag' }, t(`tag.${card.kind}`)),
           card.title ? h(card.kind === 'article' ? 'h2' : 'span', { className: 'dr-title' }, rich(card.title, 'title')) : null,
           h('div', { className: 'dr-head-right' },
+            card.kind === 'article' && card.items.some(it => it.more?.length) ? h('button', {
+              type: 'button', className: 'dr-iconbtn dr-expand',
+              onClick: () => {
+                articleRef.current.querySelectorAll('.dr-chapter details').forEach(d => { d.open = !expanded })
+                updateExpanded()
+              },
+            }, t(expanded ? 'collapseAll' : 'expandAll')) : null,
             (card.details.length || (card.kind === 'article' && card.items.some(it => it.more?.length)) ? ['brief', 'full'] : ['copy']).map(mode => h('button', {
               key: mode, type: 'button', className: 'dr-iconbtn', 'data-copy': mode,
               onClick: async () => {
@@ -901,12 +1043,13 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots', 'configForms', 'locale'],
       apply(ctx) {
+        const form = ctx.configForms.get('dense-reply')
         ctx.effect(() => {
           const style = document.createElement('style')
           style.setAttribute('data-dsh-dense-reply', '1')
-          style.textContent = CSS_TEXT + READING_CSS
           document.head.appendChild(style)
-          return () => { style.remove() }
+          const dispose = mountReading(form, style, ctx.locale)
+          return () => { dispose(); style.remove() }
         }, 'dense-reply: styles')
 
         const FenceLayer = function DenseFenceLayer(props) {
@@ -923,7 +1066,6 @@ window.__ModuleLoader__.load({
           }, FenceLayer))
         }
 
-        const form = ctx.configForms.get('dense-reply')
         const Dock = makeDensityDock(form, ctx.locale)
         ctx.slots.inject('conversation.composer.dock', () => ctx.slots.register({
           name: 'conversation.composer.dock',
