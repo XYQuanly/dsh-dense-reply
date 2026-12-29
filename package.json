@@ -9,6 +9,17 @@
     "type": "git",
     "url": "https://github.com/XYQuanly/dsh-dense-reply.git"
   },
+  "homepage": "https://github.com/XYQuanly/dsh-dense-reply#readme",
+  "bugs": {
+    "url": "https://github.com/XYQuanly/dsh-dense-reply/issues"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "dense-reply",
+    "ui"
+  ],
   "type": "module",
   "engines": {
     "dsh": "^0.4.0-rc.1"
@@ -37,6 +48,7 @@
     "docs/TOKEN-041.md",
     "docs/dock-responsive.png",
     "docs/ink.png",
+    "docs/menu-preview.png",
     "docs/paper.png",
     "docs/progress.png",
     "docs/tasks-ink.png",

@@ -1,4 +1,4 @@
-# 高密度回复（@local/dsh-dense-reply）
+# 高密度回复（dsh-dense-reply）
 
 在 DSH 中按当前问题组织回复，突出结论、可执行步骤和证据。
 
@@ -100,20 +100,30 @@
 
 [查看底栏宽度对照图](docs/dock-responsive.png)
 
+![底栏菜单与主题选择](docs/menu-preview.png)
+
 
 - 斜杠命令：`/dense auto`、`/dense compact`、`/dense balanced`、`/dense visual`、`/dense off`。
 - 高级自定义：可在插件配置的 `customInstruction` 中追加自己的风格偏好。去掉首尾空白后仅注入前 800 个 Unicode 码点，配置原文不变。
 
 若运行环境找不到 DSH 的 `@deepseek-ai/schemastery`，插件跳过设置表单注册，保留静态配置和默认值读取。此时密度工具栏的在线配置可能不可用，其他插件的设置不受该缺失影响。
 
+## 隐私与数据
+
+- 插件不发起额外网络请求，不读取会话文件或历史记录，也不收集遥测数据；提示词只随 DSH 发起的正常模型请求发送。
+- 卡片主题偏好保存在当前浏览器的 `localStorage`；密度档位、开关和自定义指令保存在 DSH 插件配置中。
+- 默认预览、测试和展示图使用合成数据。回放真实会话时请只在仓库外进行，并自行检查截图和终端输出后再分享。
+
 ## 安装
 
-### 方式一：本地目录安装（本仓库已在本机时）
+需要 DSH 0.4.0-rc.1 或兼容版本；运行时没有额外 npm 依赖。
+
+### 方式一：本地目录安装
 通过 DSH 界面 **插件（Plugins）→ 添加插件（Add plugin）** 选择本目录 `dsh-dense-reply`，或在对话中让 Agent 调用 `plugin_manager`（`install_bundle`，target 填本目录绝对路径）。
 
 ### 方式二：从 GitHub 克隆后安装
 
-在准备存放插件的目录运行以下命令。仓库为私有时，先用有读取权限的 GitHub 账号配置好 Git 凭据；仓库公开后，同一条 HTTPS 克隆命令无需私库凭据。不要把访问令牌写进命令、URL 或配置示例。
+在准备存放插件的目录运行以下命令：
 
 ```bash
 git clone https://github.com/XYQuanly/dsh-dense-reply.git
@@ -129,7 +139,7 @@ dsh plugin --profile desktop add ./dsh-dense-reply
 
 ## 开发与验证
 
-**回放与截图隐私：** 默认预览和回归测试使用合成数据。若需回放真实会话，请将 `session.v4.jsonl.zstd` 放在仓库外，将本地路径传给 `tools/check_progress.py`。助手回复也可能复述用户输入、文件路径或密钥；请勿把真实会话、回放截图或含原文的终端输出提交到 Git 或上传到 issue。更新展示图时请使用合成数据，并在提交前检查图片内容。
+**回放与截图隐私：** 默认预览和回归测试使用合成数据。若需回放真实会话，请将 `session.v4.jsonl.zstd` 放在仓库外，将本地路径传给 `tools/check_progress.py`。助手回复也可能复述用户输入、文件路径或密钥；请勿把真实会话、回放截图或含原文的终端输出提交到 Git 或上传到 issue。`--screenshot` 仅允许在内置合成预览下更新 `docs/progress.png`，回放模式会直接拒绝截图。更新展示图时请使用合成数据，并在提交前检查图片内容。
 
 克隆后用 Node.js 20+ 执行 `npm test`，无需安装依赖。测试通过模拟 DSH 插槽和 React 接口检查卡片与交互。桌面端验收时，请在已有草稿中插入追问，确认内容与光标位置正确，再切换密度并检查下一轮回复。
 
